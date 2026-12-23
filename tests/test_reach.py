@@ -102,6 +102,11 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(items[0]["label"], "api · job 2")
         self.assertEqual([item["disabled"] for item in items], [False, True])
 
+    def test_agents_never_get_the_keys_that_move_the_selection(self):
+        items = self.items(["[1]", "[j]", "[k]", "[a]"], ["idle"] * 4)
+        self.assertEqual([item["key"] for item in items], ["2", "3", "a"])
+        self.assertFalse(set("jk") & set(reach.AGENT_KEYS + reach.LINK_KEYS))
+
     def test_keys_without_homerow_do_not_depend_on_where_you_are(self):
         self.assertEqual([item["key"] for item in self.items([None] * 3, ["idle"] * 3, "p2")], ["1", "3"])
 
@@ -120,6 +125,26 @@ class TextTest(unittest.TestCase):
 
     def test_screen_text_cannot_drive_the_terminal(self):
         self.assertEqual(terminal.clean("a\x1b[2J\x07\n b"), "a[2J b")
+
+
+class ChooseTest(unittest.TestCase):
+    def choose(self, typed, count=3):
+        screen = mock.Mock()
+        screen.key.side_effect = [(k, "") if len(k) > 1 else ("text", k) for k in typed]
+        return terminal.choose(screen, "", [{"key": str(n), "label": "", "note": ""} for n in range(count)])
+
+    def test_j_and_k_move_like_the_arrows(self):
+        for typed, expected in (
+            (["j", "enter"], "1"),
+            (["j", "j", "k", "enter"], "1"),
+            (["k", "enter"], "2"),
+            (["ｊ", "enter"], "1"),
+            (["down", "up", "enter"], "0"),
+            (["j", "0"], "0"),
+        ):
+            with self.subTest(typed):
+                self.assertEqual(self.choose(typed)["key"], expected)
+        self.assertIsNone(self.choose(["j", "cancel"]))
 
 
 class KeyTest(unittest.TestCase):

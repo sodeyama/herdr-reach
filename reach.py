@@ -14,10 +14,10 @@ import subprocess
 import sys
 
 import links
-from terminal import Terminal, choose, clean, edit, fit
+from terminal import MOVES, Terminal, choose, clean, edit, fit
 
-AGENT_KEYS = "123456789asdfghjklzxvbnmpqwertyuio"
-LINK_KEYS = "asdfghjklqwertyuiopzxcvbnm123456789"
+AGENT_KEYS = "123456789asdfghlzxvbnmpqwertyuio"  # without j and k, which move the selection
+LINK_KEYS = "asdfghlqwertyuiopzxcvbnm123456789"
 OPENER = "open" if sys.platform == "darwin" else "xdg-open"
 # Opening one of these runs it, and any program can print a path. Show them in their folder instead.
 RUNNABLE = {".action", ".app", ".command", ".desktop", ".jar", ".mpkg", ".pkg", ".terminal", ".tool", ".workflow"}
@@ -57,6 +57,7 @@ def agent_items(snapshot, current):
     tokens = {pane["pane_id"]: pane.get("tokens", {}).get("homerow") or "" for pane in snapshot["panes"]}
     workspaces = {workspace["workspace_id"]: workspace["label"] for workspace in snapshot["workspaces"]}
     keys = {pane: label[1:-1] for pane, label in tokens.items() if re.fullmatch(r"\[.\]", label)}
+    keys = {pane: key for pane, key in keys.items() if key not in MOVES}
     free = iter([key for key in AGENT_KEYS if key not in keys.values()])
     items = []
     for agent in snapshot["agents"]:

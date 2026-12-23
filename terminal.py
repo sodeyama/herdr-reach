@@ -22,6 +22,7 @@ NAMES = {
     "\x1b[H": "home", "\x1bOH": "home", "\x01": "home", "\x1b[F": "end", "\x1bOF": "end", "\x05": "end",
     "\x15": "clear", "\x17": "word",
 }  # fmt: skip
+MOVES = {"j": "down", "k": "up"}  # in lists, so no item can have these keys
 BOLD, DIM, REVERSE, RED = "1", "2", "7", "31"
 
 
@@ -139,7 +140,7 @@ class Terminal:
 
 
 def choose(terminal, heading, items, selected=0):
-    """Pick one of the items with its key, or with the arrows and Enter. None when cancelled.
+    """Pick one of the items with its key, or with j, k, the arrows and Enter. None when cancelled.
 
     An item is a dict with key, label, note and, when it cannot be picked, disabled.
     """
@@ -157,12 +158,13 @@ def choose(terminal, heading, items, selected=0):
             shown.append((fit(key + label + gap + note, columns), style))
         terminal.draw(shown)
         name, text = terminal.key()
+        # Full-width letters come from input methods that are still switched on.
+        key = unicodedata.normalize("NFKC", text)
+        name = MOVES.get(key, name)
         if name == "cancel":
             return None
         if name in ("up", "down"):
             selected = (selected + (1 if name == "down" else -1)) % len(items)
-        # Full-width letters come from input methods that are still switched on.
-        key = unicodedata.normalize("NFKC", text)
         for index, item in enumerate(items):
             if (key and key == item["key"]) or (name == "enter" and index == selected):
                 selected = index

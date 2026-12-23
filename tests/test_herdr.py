@@ -120,7 +120,7 @@ class HerdrTest(unittest.TestCase):
         log.unlink()
         self.herdr.wait(lambda: "[a]" not in self.herdr.screen())
         self.popup(".", "notes.md")
-        self.type("\x1b[A\r")  # up from the first entry wraps around to the last
+        self.type("k\r")  # up from the first entry wraps around to the last
         self.arrives(log, str(self.herdr.root / "here/notes.md"))
 
 

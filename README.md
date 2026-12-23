@@ -5,7 +5,7 @@ Do things elsewhere in [Herdr](https://herdr.dev) without leaving your pane.
 - **Message another agent.** Pick it by key, type, press Enter. You stay where you are.
 - **Open a link or file that is on screen.** Every one gets a key. No mouse.
 
-It pairs well with [homerow](https://github.com/sodeyama/herdr-homerow): when homerow is installed, reach shows the same key for each agent.
+It pairs well with [homerow](https://github.com/sodeyama/herdr-homerow): when homerow is installed, reach shows the same key for each agent. Only `j` and `k` differ, because they move the selection.
 
 ## Install
 
@@ -34,7 +34,7 @@ description = "open a link or file"
 
 ## Use
 
-In both lists, press the key in brackets, or use the arrows and Enter. The arrows also work while an input method for Japanese, Chinese or Korean is on. Esc closes the popup.
+In both lists, press the key in brackets, or move with `j` and `k` or the arrows and press Enter. The arrows also work while an input method for Japanese, Chinese or Korean is on. Esc closes the popup.
 
 **Messages.** `alt+enter` starts a new line, and pasted text never sends itself. The agent you wrote to last is selected first. An agent with an open question can't be picked, because Herdr doesn't type into questions. If Herdr refuses a message, your text stays in the field.
 
