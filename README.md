@@ -2,9 +2,9 @@
 
 **English** | [日本語](README.ja.md)
 
-Do things elsewhere in [Herdr](https://herdr.dev) without leaving your pane.
+Reach everything else in [Herdr](https://herdr.dev) from the pane you are in.
 
-- **See who waits for you, and answer.** Every agent with what it is doing right now. Those with a question come first.
+- **See what every agent is doing.** Yours on top, then those with a question for you. Go there, or answer from where you are.
 - **Hand a request to a new agent.** Pick which one, type the request. It starts in a Git worktree of its own.
 - **Open a link or file that is on screen.** Every one gets a key. No mouse.
 
@@ -26,7 +26,7 @@ Then choose three keys in Herdr's `config.toml` and run `herdr server reload-con
 key = "prefix+,"
 type = "plugin_action"
 command = "sodeyama.reach.say"
-description = "agents waiting for you"
+description = "what every session is doing"
 
 [[keys.command]]
 key = "prefix+0"
@@ -45,13 +45,17 @@ description = "open a link or file"
 
 In every list, press the key in brackets, or move with `j` and `k` or the arrows and press Enter. The arrows also work while an input method for Japanese, Chinese or Korean is on. Esc closes the popup.
 
-In text fields, `alt+enter` starts a new line, and pasted text never sends itself.
+In text fields, `ctrl+j` starts a new line, and pasted text never sends itself.
 
 ### Agents
 
 ```text
+This session · shop · Speed up the search · working
+Asked:  The search takes three seconds. Find out why.
+Latest: The index is missing. Measuring how much it helps.
+─────────────────────────────────────────────────────────────────────────────
 Agents · 1 waiting for you
-
+enter go there · tab answer from here · esc close
  [4] api · Rotate the signing keys                                 waiting 2d
      Shall I merge #48 now, or wait for the release?
  [1] web · Fix the login page                                         working
@@ -60,11 +64,13 @@ Agents · 1 waiting for you
      Rewriting the install guide. The next step is the Linux part.
 ```
 
+On top is the session you are in: what you asked last, its recap and where it stands.
+
 Herdr shows an agent as `idle` whether it is finished or asked you something at the end of its turn. reach tells the two apart and puts the questions on top, the longest wait first.
 
-Below the list you see more about the selected agent: what you asked, its recap and where it stands. Pick an agent to read the end of its last reply and write back. You stay where you are.
+Below the list you see the same about the selected agent. Pick an agent to go there. To answer without leaving your pane, select it and press Tab: you see the end of its last reply and write back.
 
-An agent in an approval or question dialog is marked too. Herdr doesn't type into those, so picking it takes you there.
+An agent in an approval or question dialog is marked too. Herdr doesn't type into those, so Tab takes you there as well.
 
 **Where this comes from.** reach reads the end of the conversation logs that Claude Code and Codex keep on your machine. It sends nothing anywhere and asks no model. The recap is the one Claude Code writes itself. A question is a sentence with a question mark in the last paragraph, so a request without one is not noticed. Other agents are listed without a summary.
 

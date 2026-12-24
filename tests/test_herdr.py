@@ -74,7 +74,7 @@ class HerdrTest(unittest.TestCase):
         self.agent("api")
         web = self.agent("web")
         self.popup(",", "waiting for you")
-        self.type("2")
+        self.type("j\t")
         self.shows("To [2] web")
         self.type("テストを直して")
         self.type("\x1b[200~\nthen push\x1b[201~")
@@ -84,16 +84,19 @@ class HerdrTest(unittest.TestCase):
         self.assertEqual(self.herdr.focused(), self.pane)
         self.assertFalse((self.herdr.root / "api/received").read_text())
 
-        self.popup(",", "waiting for you")  # the last agent is selected again
-        self.type("\r")
-        self.shows("To [2] web")
-        self.type("again\r")
-        self.arrives(web, "again")
+    def test_picking_an_agent_takes_you_there(self):
+        self.agent("api")
+        self.agent("web")
+        panes = [agent["pane_id"] for agent in self.herdr.call("agent", "list")["agents"]]
+        for keys, pane in (("2", panes[1]), ("\r", panes[0])):  # by its key, then the selected one
+            self.popup(",", "waiting for you")
+            self.type(keys)
+            self.assertTrue(self.herdr.wait(lambda: self.herdr.focused() == pane), f"{keys!r} did not go to {pane}")
 
     def test_full_rows_keep_their_last_character(self):
         self.agent("api")
         self.popup(",", "waiting for you")
-        self.type("1" + "語" * 100)
+        self.type("\t" + "語" * 100)
         for _ in range(3):  # every redraw changes the width, so rows end in full and in half cells
             self.herdr.redraw()
             self.assertEqual(self.herdr.screen(taller=True).count("語"), 100)
@@ -101,7 +104,9 @@ class HerdrTest(unittest.TestCase):
     def test_escape_sends_nothing(self):
         api = self.agent("api")
         self.popup(",", "waiting for you")
-        self.type("1never")
+        self.type("\t")
+        self.shows("To [1] api")
+        self.type("never")
         self.shows("To [1] api")
         self.type("\x1b")
         self.assertTrue(self.herdr.wait(lambda: "To [1] api" not in self.herdr.screen()), "the popup is still open")
@@ -132,7 +137,7 @@ class HerdrTest(unittest.TestCase):
         )  # fmt: skip
         self.popup(",", "1 waiting for you")
         self.shows("May I merge it?")
-        self.type("\r")  # the one who waits is on top
+        self.type("\t")  # the one who waits is on top
         self.shows("To [2] web")
         self.shows("The tests pass.")
         self.type("yes\r")
@@ -191,6 +196,23 @@ command = "{fake}"
         self.shows("Name of the new branch")
         self.type("\x15\r")
         self.arrives(self.herdr.root / "here/request", "調べて")
+
+    def test_your_own_session_is_shown_even_without_others(self):
+        self.herdr.agent(self.pane, "working")
+        self.herdr.pump(1)
+        self.popup(",", "This session · here")
+        self.shows("nobody waiting for you")
+        self.type("\x1b")
+
+    def test_ctrl_j_starts_a_new_line(self):
+        api = self.agent("api")
+        for new_line in ("\n", "\x1b[106;5u"):  # the second is what newer terminals send
+            self.popup(",", "waiting for you")
+            self.type("\t")
+            self.shows("To [1] api")
+            self.type(f"one{new_line}two\r")
+            self.arrives(api, "one\ntwo")
+            api.write_text("")
 
     def test_links_and_files_on_screen_open(self):
         log = self.opens_with("url", ".md")

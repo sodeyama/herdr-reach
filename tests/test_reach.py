@@ -95,7 +95,7 @@ class OpenerTest(unittest.TestCase):
 
 
 class AgentTest(unittest.TestCase):
-    def items(self, tokens, statuses, current="p1", waits=()):
+    def items(self, tokens, statuses, waits=()):
         agents = [
             {"pane_id": f"p{n}", "workspace_id": "w1", "agent_status": state, "terminal_title_stripped": f"job {n}"}
             for n, state in enumerate(statuses, 1)
@@ -105,19 +105,19 @@ class AgentTest(unittest.TestCase):
         details = [status.describe({"reply": (NOW, f"doing {n}")}) for n in range(1, len(agents) + 1)]
         for position, hours in dict(waits).items():
             details[position - 1].update(question="Ship it?", since=NOW - timedelta(hours=hours))
-        return reach.agent_items(snapshot, current, details, NOW)
+        return reach.agent_items(snapshot, details, NOW)
 
-    def test_homerow_keys_are_reused_and_your_own_pane_is_left_out(self):
+    def test_homerow_keys_are_reused(self):
         items = self.items(["[1]", "[a]", None], ["idle", "working", "idle"])
-        self.assertEqual([item["key"] for item in items], ["a", "2"])
-        self.assertEqual(items[0]["label"], "api · job 2")
-        self.assertEqual(items[0]["detail"][0], "doing 2")
+        self.assertEqual([item["key"] for item in items], ["1", "a", "2"])
+        self.assertEqual(items[1]["label"], "api · job 2")
+        self.assertEqual(items[1]["detail"][0], "doing 2")
 
     def test_those_who_wait_for_you_come_first_and_the_longest_wait_on_top(self):
         items = self.items([None] * 6, ["idle", "working", "idle", "idle", "blocked", "idle"], waits={4: 1, 6: 50})
-        self.assertEqual([item["pane"] for item in items], ["p5", "p6", "p4", "p2", "p3"])
-        self.assertEqual([item["note"] for item in items], ["waiting", "waiting 2d", "waiting 1h", "working", "idle"])
-        self.assertEqual([item["blocked"] for item in items], [True, False, False, False, False])
+        self.assertEqual([item["pane"] for item in items], ["p5", "p6", "p4", "p1", "p2", "p3"])
+        self.assertEqual([item["note"] for item in items], ["waiting", "waiting 2d", "waiting 1h", "idle", "working", "idle"])
+        self.assertEqual([item["blocked"] for item in items], [True] + [False] * 5)
 
     def test_titles_that_say_nothing_are_left_out(self):
         for title, expected in (("yes (Branch)", ""), ("agy --conversation 1", ""), ("", "agy"), ("Fix login", "Fix login")):
@@ -131,11 +131,14 @@ class AgentTest(unittest.TestCase):
 
     def test_agents_never_get_the_keys_that_move_the_selection(self):
         items = self.items(["[1]", "[j]", "[k]", "[a]"], ["idle"] * 4)
-        self.assertEqual([item["key"] for item in items], ["2", "3", "a"])
+        self.assertEqual([item["key"] for item in items], ["1", "2", "3", "a"])
         self.assertFalse(set("jk") & set(reach.AGENT_KEYS + reach.LINK_KEYS + delegate.KEYS))
 
-    def test_keys_without_homerow_do_not_depend_on_where_you_are(self):
-        self.assertEqual([item["key"] for item in self.items([None] * 3, ["idle"] * 3, "p2")], ["1", "3"])
+    def test_your_own_session_goes_above_the_list(self):
+        mine = self.items([None], ["idle"])[0]
+        self.assertEqual([text for text, _ in reach.own_lines(mine)], ["This session · api · job 1 · idle", "Latest: doing 1"])
+        mine = self.items([None], ["idle"], waits={1: 2})[0]
+        self.assertEqual([text for text, _ in reach.own_lines(mine)][:2], ["This session · api · job 1 · waiting 2h", "Ship it?"])
 
 
 class StatusTest(unittest.TestCase):
@@ -256,10 +259,10 @@ class TextTest(unittest.TestCase):
 
 
 class ChooseTest(unittest.TestCase):
-    def choose(self, typed, count=3):
+    def choose(self, typed, count=3, **options):
         screen = mock.Mock()
         screen.key.side_effect = [(k, "") if len(k) > 1 else ("text", k) for k in typed]
-        return terminal.choose(screen, "", [{"key": str(n), "label": "", "note": ""} for n in range(count)])
+        return terminal.choose(screen, "", [{"key": str(n), "label": "", "note": ""} for n in range(count)], **options)
 
     def test_j_and_k_move_like_the_arrows(self):
         for typed, expected in (
@@ -278,11 +281,19 @@ class ChooseTest(unittest.TestCase):
         items = [{"key": "", "label": f"{n}", "note": "", "detail": ("", "2"), "more": ["x" * 90]} for n in range(9)]
         for height in range(1, 30):
             screen = mock.Mock()
-            screen.key.side_effect = [("down", ""), ("cancel", "")]
+            screen.key.side_effect = [("down", "")] * 8 + [("cancel", "")]
             with mock.patch.object(terminal.shutil, "get_terminal_size", lambda: (20, height)):
-                terminal.choose(screen, "", items, 7)
+                terminal.choose(screen, "", items, above=[("y" * 90, "0")] * (height % 2 * 9))
             for call in screen.draw.call_args_list:
                 self.assertLessEqual(len(call.args[0]), max(4, height))
+
+    def test_an_empty_list_can_only_be_closed(self):
+        self.assertIsNone(self.choose(["j", "enter", "tab", "cancel"], count=0, tab=True))
+
+    def test_tab_is_a_second_way_to_pick(self):
+        self.assertEqual(self.choose(["j", "tab"], tab=True), {"key": "1", "label": "", "note": "", "tab": True})
+        self.assertNotIn("tab", self.choose(["j", "enter"], tab=True))
+        self.assertIsNone(self.choose(["tab", "cancel"]))
 
     def test_lines_above_the_field_leave_room_for_it(self):
         screen = mock.Mock()

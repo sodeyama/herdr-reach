@@ -20,7 +20,7 @@ NAMES = {
     "\x1b[A": "up", "\x1bOA": "up", "\x10": "up", "\x1b[B": "down", "\x1bOB": "down", "\x0e": "down",
     "\x1b[C": "right", "\x1bOC": "right", "\x06": "right", "\x1b[D": "left", "\x1bOD": "left", "\x02": "left",
     "\x1b[H": "home", "\x1bOH": "home", "\x01": "home", "\x1b[F": "end", "\x1bOF": "end", "\x05": "end",
-    "\x15": "clear", "\x17": "word",
+    "\x15": "clear", "\x17": "word", "\t": "tab",
 }  # fmt: skip
 MOVES = {"j": "down", "k": "up"}  # in lists, so no item can have these keys
 BOLD, DIM, REVERSE, RED, YELLOW = "1", "2", "7", "31", "33"
@@ -139,19 +139,23 @@ class Terminal:
         return ("text", match.group()) if match.group().isprintable() else ("", "")
 
 
-def choose(terminal, heading, items, selected=0):
+def choose(terminal, heading, items, above=(), hint="", tab=False):
     """Pick one of the items with its key, or with j, k, the arrows and Enter. None when cancelled.
 
     An item is a dict with key, label and note. With a detail, a (text, style) pair, every item
     takes a second line. If there is room below the list, it shows the lines the selected item has
-    under "more".
+    under "more". The (text, style) pairs in above go on top, in a third of the screen at most.
+    With tab, that key picks the selected item too, and the result has "tab" set.
     """
+    selected = 0
     size = 2 if any("detail" in item for item in items) else 1
     while True:
         columns, lines = shutil.get_terminal_size()
-        room = max(1, (lines - 2) // size)
+        top = [(row, style) for text, style in above for row in wrap(text, 0, columns)[0]][: max(0, min(lines // 3, lines - 5))]
+        top += [("─" * columns, DIM)] * bool(top)
+        room = max(1, (lines - 2 - len(top)) // size)
         first = max(0, min(selected - room // 2, len(items) - room))
-        shown = [(fit(heading, columns), BOLD), ("", "0")]
+        shown = [*top, (fit(heading, columns), BOLD), (fit(hint, columns), DIM)]
         for index, item in enumerate(items[first : first + room], first):
             key = f" [{item['key']}] " if item["key"] else "     "
             note = f"  {item['note']} " if item["note"] else ""
@@ -161,7 +165,8 @@ def choose(terminal, heading, items, selected=0):
             if size == 2:
                 detail, style = item.get("detail", ("", DIM))
                 shown.append((fit("     " + detail, columns), style))
-        below = [row for line in items[selected].get("more", ()) for row in wrap(line, 0, columns)[0]]
+        more = items[selected].get("more", ()) if items else ()
+        below = [row for line in more for row in wrap(line, 0, columns)[0]]
         spare = lines - len(shown) - 1
         if below and spare > 1:
             shown += [("─" * columns, DIM), *((row, "0") for row in below[:spare])]
@@ -172,8 +177,10 @@ def choose(terminal, heading, items, selected=0):
         name = MOVES.get(key, name)
         if name == "cancel":
             return None
-        if name in ("up", "down"):
+        if items and name in ("up", "down"):
             selected = (selected + (1 if name == "down" else -1)) % len(items)
+        if tab and items and name == "tab":
+            return {**items[selected], "tab": True}
         for index, item in enumerate(items):
             if (key and key == item["key"]) or (name == "enter" and index == selected):
                 return item
@@ -182,7 +189,7 @@ def choose(terminal, heading, items, selected=0):
 def edit(terminal, heading, text="", problem="", above=(), action="send", hint="", optional=False):
     """A text field below some lines to refer to. Enter returns the text, Esc returns None."""
     cursor = len(text)
-    hint = hint or f"enter {action} · alt+enter new line · esc cancel"
+    hint = hint or f"enter {action} · ctrl+j new line · esc cancel"
     while True:
         columns, lines = shutil.get_terminal_size()
         rows, (row, column) = wrap(text, cursor, columns)

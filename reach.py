@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """reach: do things elsewhere in Herdr without leaving your pane. Herdr runs these in a popup.
 
-  say        see what every agent does and who waits for you, and answer
+  say        see what this session and every other one is doing, go there or answer from here
   delegate   hand a request to a new agent in a worktree of its own
   open       open a link or file that is on screen
 """
@@ -16,10 +16,10 @@ import subprocess
 import sys
 
 from delegate import delegate, start
-from host import ReachError, folder_of, get_snapshot, here, notify, read_config, request, state_path
+from host import ReachError, folder_of, get_snapshot, here, notify, read_config, request
 import links
 import status
-from terminal import DIM, MOVES, YELLOW, Terminal, choose, clean, edit, fit
+from terminal import BOLD, DIM, MOVES, YELLOW, Terminal, choose, clean, edit, fit
 
 AGENT_KEYS = "123456789asdfghlzxvbnmpqwertyuio"  # without j and k, which move the selection
 LINK_KEYS = "asdfghlqwertyuiopzxcvbnm123456789"
@@ -54,8 +54,8 @@ def more(about):
     return [f"{name + ':':8}{text}" for name, text in parts if text]
 
 
-def agent_items(snapshot, current, details, now):
-    """Every other agent, those that wait for you first, the longest wait on top.
+def agent_items(snapshot, details, now):
+    """Every agent, those that wait for you first, the longest wait on top.
 
     Each has the key homerow shows for it, or else the next free one.
     """
@@ -68,13 +68,11 @@ def agent_items(snapshot, current, details, now):
     for agent, about in zip(snapshot["agents"], details):
         pane, state = agent["pane_id"], agent["agent_status"]
         key = keys.get(pane) or next(free, "")
-        if pane == current:
-            continue
         workspace = clean(workspaces.get(agent["workspace_id"], ""))
         title = title_of(agent)
         note, detail, rank = state, (clean(about["summary"]), DIM), (2, 0)
         if state == "blocked":
-            note, detail, rank = "waiting", ("Has an open question. Pick it to go there.", YELLOW), (0, 0)
+            note, detail, rank = "waiting", ("Has an open question.", YELLOW), (0, 0)
         elif about["question"]:
             note, detail = f"waiting {status.age(about['since'], now)}", (clean(about["question"]), YELLOW)
             rank = (1, about["since"].timestamp())
@@ -83,6 +81,13 @@ def agent_items(snapshot, current, details, now):
              "more": more(about), "rank": rank, "blocked": state == "blocked", "pane": pane, "about": about}
         )  # fmt: skip
     return sorted(items, key=lambda item: item["rank"])
+
+
+def own_lines(item):
+    """The same about the agent in your own pane, to go above the list."""
+    question = item["about"]["question"]
+    asks = [(clean(question), YELLOW)] if question else []
+    return [(f"This session · {item['label']} · {item['note']}", BOLD), *asks, *((line, "0") for line in item["more"])]
 
 
 def context(about):
@@ -95,23 +100,19 @@ def context(about):
     return ["".join(c for c in line if c.isprintable()) for line in lines[:-1]]
 
 
-def last_target():
-    return state_path(re.sub(r"[^A-Za-z0-9]", "_", os.environ["HERDR_SOCKET_PATH"]) + ".last")
-
-
 def say(terminal):
     snapshot = get_snapshot()
     with ThreadPoolExecutor(8) as pool:
         details = list(pool.map(describe, snapshot["agents"]))
-    items = agent_items(snapshot, here(), details, datetime.now(timezone.utc))
-    if not items:
-        return notify("Nobody to message", "There is no other agent")
+    agents, current = agent_items(snapshot, details, datetime.now(timezone.utc)), here()
+    items = [item for item in agents if item["pane"] != current]
+    above = [line for item in agents if item["pane"] == current for line in own_lines(item)]
+    if not agents:
+        return notify("No agents", "There is no agent in this Herdr session")
     waiting = sum(item["rank"][0] < 2 for item in items)
-    last = last_target()
-    previous = last.read_text() if last.exists() and not waiting else ""
-    selected = next((index for index, item in enumerate(items) if item["pane"] == previous), 0)
-    item = choose(terminal, f"Agents · {waiting or 'nobody'} waiting for you", items, selected)
-    if item and item["blocked"]:  # Herdr refuses to type into an open question
+    heading, hint = f"Agents · {waiting or 'nobody'} waiting for you", "enter go there · tab answer from here · esc close"
+    item = choose(terminal, heading, items, above, hint if items else "", tab=True)
+    if item and (item["blocked"] or "tab" not in item):  # Herdr refuses to type into an open question
         request("agent.focus", target=item["pane"])
         return None
     text, problem = "", ""
@@ -124,8 +125,6 @@ def say(terminal):
         except ReachError as error:  # keep what was typed
             problem = f"Not sent: {clean(str(error))}"
             continue
-        last.parent.mkdir(parents=True, exist_ok=True)
-        last.write_text(item["pane"])
         return notify(f"Sent to {fit(item['label'], 40)}", fit(clean(text), 60))
     return None
 
