@@ -1,5 +1,7 @@
 """Fast tests for the parts that never talk to Herdr."""
 
+from datetime import datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
 import sys
@@ -10,7 +12,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import links
 import reach
+import status
 import terminal
+
+NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
 
 
 class LinkTest(unittest.TestCase):
@@ -87,20 +92,39 @@ class OpenerTest(unittest.TestCase):
 
 
 class AgentTest(unittest.TestCase):
-    def items(self, tokens, statuses, current="p1"):
+    def items(self, tokens, statuses, current="p1", waits=()):
         agents = [
-            {"pane_id": f"p{n}", "workspace_id": "w1", "agent_status": status, "terminal_title_stripped": f"job {n}"}
-            for n, status in enumerate(statuses, 1)
+            {"pane_id": f"p{n}", "workspace_id": "w1", "agent_status": state, "terminal_title_stripped": f"job {n}"}
+            for n, state in enumerate(statuses, 1)
         ]
         panes = [{"pane_id": f"p{n}", "tokens": {"homerow": token} if token else {}} for n, token in enumerate(tokens, 1)]
         snapshot = {"agents": agents, "panes": panes, "workspaces": [{"workspace_id": "w1", "label": "api"}]}
-        return reach.agent_items(snapshot, current)
+        details = [status.describe({"reply": (NOW, f"doing {n}")}) for n in range(1, len(agents) + 1)]
+        for position, hours in dict(waits).items():
+            details[position - 1].update(question="Ship it?", since=NOW - timedelta(hours=hours))
+        return reach.agent_items(snapshot, current, details, NOW)
 
     def test_homerow_keys_are_reused_and_your_own_pane_is_left_out(self):
-        items = self.items(["[1]", "[a]", None], ["idle", "working", "blocked"])
+        items = self.items(["[1]", "[a]", None], ["idle", "working", "idle"])
         self.assertEqual([item["key"] for item in items], ["a", "2"])
         self.assertEqual(items[0]["label"], "api · job 2")
-        self.assertEqual([item["disabled"] for item in items], [False, True])
+        self.assertEqual(items[0]["detail"][0], "doing 2")
+
+    def test_those_who_wait_for_you_come_first_and_the_longest_wait_on_top(self):
+        items = self.items([None] * 6, ["idle", "working", "idle", "idle", "blocked", "idle"], waits={4: 1, 6: 50})
+        self.assertEqual([item["pane"] for item in items], ["p5", "p6", "p4", "p2", "p3"])
+        self.assertEqual([item["note"] for item in items], ["waiting", "waiting 2d", "waiting 1h", "working", "idle"])
+        self.assertEqual([item["blocked"] for item in items], [True, False, False, False, False])
+
+    def test_titles_that_say_nothing_are_left_out(self):
+        for title, expected in (("yes (Branch)", ""), ("agy --conversation 1", ""), ("", "agy"), ("Fix login", "Fix login")):
+            self.assertEqual(reach.title_of({"agent": "agy", "terminal_title_stripped": title}), expected)
+
+    def test_more_about_the_selected_agent(self):
+        entries = {"request": (NOW - timedelta(hours=1), "Fix\nit"), "recap": (NOW, "Fixing the login."), "reply": (NOW, "Done.")}
+        self.assertEqual(reach.more(status.describe(entries)), ["Asked:  Fix it", "Recap:  Fixing the login."])
+        self.assertEqual(reach.more(status.describe(entries, working=True))[2], "Latest: Done.")
+        self.assertEqual(reach.more(status.describe({})), [])
 
     def test_agents_never_get_the_keys_that_move_the_selection(self):
         items = self.items(["[1]", "[j]", "[k]", "[a]"], ["idle"] * 4)
@@ -109,6 +133,80 @@ class AgentTest(unittest.TestCase):
 
     def test_keys_without_homerow_do_not_depend_on_where_you_are(self):
         self.assertEqual([item["key"] for item in self.items([None] * 3, ["idle"] * 3, "p2")], ["1", "3"])
+
+
+class StatusTest(unittest.TestCase):
+    def test_the_question_a_reply_ends_with(self):
+        for text, expected in (
+            ("Done.\n\nShall I push it?", "Shall I push it?"),
+            ("直しました。\n\n版を替えて**よいですか？**変えるのは変数だけです。", "版を替えてよいですか？"),
+            ("進めてよろしいでしょうか？（あとで見直す形でもできます。）", "進めてよろしいでしょうか？"),
+            ("Which one (a or b)?", "Which one (a or b)?"),
+            ("Why did it fail? The key had expired.\n\nI renewed it.", ""),
+            ("See https://a.dev/?q=1 for more.", ""),
+            ("Run this:\n\n```sh\nls ?\n```", ""),
+            ("", ""),
+        ):
+            with self.subTest(text):
+                self.assertEqual(status.question_in(text), expected)
+
+    def about(self, working=False, **entries):
+        """Entries are (minutes ago, text)."""
+        newest = {kind: (NOW - timedelta(minutes=ago), text) for kind, (ago, text) in entries.items()}
+        return status.describe(newest, working)
+
+    def test_a_question_waits_until_you_answer_or_it_works_again(self):
+        self.assertEqual(self.about(request=(9, "go"), reply=(5, "Ship it?"))["since"], NOW - timedelta(minutes=5))
+        self.assertEqual(self.about(request=(1, "yes"), reply=(5, "Ship it?"))["question"], "")
+        self.assertEqual(self.about(working=True, reply=(5, "Ship it?"))["question"], "")
+
+    def test_a_recap_is_used_while_it_is_current(self):
+        entries = {"request": (9, "go"), "reply": (5, "## Tests pass\nAll of them."), "recap": (2, "Fixing the login.")}
+        self.assertEqual(self.about(**entries)["summary"], "Fixing the login.")
+        self.assertEqual(self.about(working=True, **entries)["summary"], "Tests pass")
+        self.assertEqual(self.about(**{**entries, "recap": (20, "Old.")})["summary"], "Tests pass")
+        self.assertEqual(self.about()["summary"], "")
+
+    def test_logs(self):
+        def claude(kind, text, minute, **more):
+            message = {"content": [{"type": "text", "text": text}]}
+            return {"type": kind, "message": message, "timestamp": f"2026-01-10T10:{minute:02}:00.000Z", **more}
+
+        def codex(role, text, minute):
+            kind = "output_text" if role == "assistant" else "input_text"
+            message = {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}
+            return {"type": "response_item", "payload": message, "timestamp": f"2026-01-10T10:{minute:02}:00Z"}
+
+        logs = {
+            "claude": [
+                claude("user", "Fix it", 1), claude("assistant", "Which one?", 2),
+                claude("assistant", "from a subagent", 3, isSidechain=True), claude("user", "<task-notification>", 4),
+                {"type": "system", "subtype": "away_summary", "content": "Fixing.", "timestamp": "2026-01-10T10:05:00Z"},
+            ],
+            "codex": [codex("user", "Fix it", 1), codex("assistant", "Which one?", 2), codex("user", "<environment>", 3)],
+        }  # fmt: skip
+        session = "019ba7a0-0000-7000-8000-000000000000"
+        started = datetime.fromtimestamp(0x019BA7A00000 / 1000)
+        places = {
+            "claude": f".claude-2/projects/p/{session}.jsonl",
+            "codex": f".codex/sessions/{started:%Y/%m/%d}/rollout-x-{session}.jsonl",
+        }
+        for agent, entries in logs.items():
+            with self.subTest(agent), tempfile.TemporaryDirectory() as home:
+                path = Path(home, places[agent])
+                path.parent.mkdir(parents=True)
+                lines = [json.dumps(entry) for entry in entries]
+                path.write_text("\n".join([lines[0][20:], "null", *lines, '{"type": "assist']))
+                with mock.patch.object(Path, "home", lambda: Path(home)):
+                    newest = status.read_log(agent, session)
+                    self.assertEqual(status.read_log(agent, "../" + session), {})
+                self.assertEqual((newest["request"][1], newest["reply"][1]), ("Fix it", "Which one?"))
+                self.assertEqual("recap" in newest, agent == "claude")
+        self.assertEqual(status.read_log("other", session), {})
+
+    def test_age(self):
+        for ago, expected in ((timedelta(seconds=20), "0m"), (timedelta(hours=47), "47h"), (timedelta(days=3), "3d")):
+            self.assertEqual(status.age(NOW - ago, NOW), expected)
 
 
 class TextTest(unittest.TestCase):
@@ -145,6 +243,26 @@ class ChooseTest(unittest.TestCase):
             with self.subTest(typed):
                 self.assertEqual(self.choose(typed)["key"], expected)
         self.assertIsNone(self.choose(["j", "cancel"]))
+
+    def test_the_list_never_outgrows_the_screen(self):
+        items = [{"key": "", "label": f"{n}", "note": "", "detail": ("", "2"), "more": ["x" * 90]} for n in range(9)]
+        for height in range(1, 30):
+            screen = mock.Mock()
+            screen.key.side_effect = [("down", ""), ("cancel", "")]
+            with mock.patch.object(terminal.shutil, "get_terminal_size", lambda: (20, height)):
+                terminal.choose(screen, "", items, 7)
+            for call in screen.draw.call_args_list:
+                self.assertLessEqual(len(call.args[0]), max(4, height))
+
+    def test_lines_above_the_field_leave_room_for_it(self):
+        screen = mock.Mock()
+        screen.key.side_effect = [("text", "a"), ("enter", "")]
+        with mock.patch.object(terminal.shutil, "get_terminal_size", lambda: (20, 12)):
+            self.assertEqual(terminal.edit(screen, "To", above=[f"line {n}" for n in range(30)]), "a")
+        shown, cursor = screen.draw.call_args.args
+        self.assertLessEqual(len(shown), 12)
+        self.assertIn("line 29", [text for text, _ in shown])
+        self.assertEqual(shown[cursor[0]][0], "a")
 
 
 class KeyTest(unittest.TestCase):

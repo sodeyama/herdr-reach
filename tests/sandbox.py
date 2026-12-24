@@ -91,12 +91,18 @@ class Sandbox:
                 return True
         return False
 
-    def screen(self):
-        return ESCAPES.sub(b"", self.redraw().encode()).decode()
+    def screen(self, taller=False):
+        return ESCAPES.sub(b"", self.redraw(taller).encode()).decode()
 
-    def redraw(self):
-        """Herdr only sends changed cells, so resize to make it draw everything."""
-        self.columns += 1
+    def redraw(self, taller=False):
+        """Herdr only sends changed cells, so resize to make it draw everything.
+
+        More columns wrap a popup's text again, and then some cells arrive twice. More rows don't.
+        """
+        if taller:
+            self.rows += 1
+        else:
+            self.columns += 1
         fcntl.ioctl(self.terminal, termios.TIOCSWINSZ, struct.pack("HHHH", self.rows, self.columns, 0, 0))
         return self.pump(0.6).decode(errors="replace")
 

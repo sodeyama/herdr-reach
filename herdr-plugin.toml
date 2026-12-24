@@ -2,12 +2,12 @@ id = "sodeyama.reach"
 name = "reach"
 version = "0.1.0"
 min_herdr_version = "0.9.5"
-description = "Without leaving your pane: message another agent, or open a link or file that is on screen"
+description = "Without leaving your pane: see which agent waits for you and answer and open links and files"
 platforms = ["linux", "macos"]
 
 [[actions]]
 id = "say"
-title = "reach: message another agent"
+title = "reach: see who waits for you and answer"
 command = ["sh", "popup.sh", "say"]
 
 [[actions]]
@@ -17,10 +17,10 @@ command = ["sh", "popup.sh", "open"]
 
 [[panes]]
 id = "say"
-title = "Message an agent"
+title = "Agents"
 placement = "popup"
-width = "70%"
-height = "50%"
+width = "85%"
+height = "80%"
 command = ["python3", "reach.py", "say"]
 
 [[panes]]

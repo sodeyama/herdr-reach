@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """reach: do things elsewhere in Herdr without leaving your pane. Herdr runs these in a popup.
 
-  say    message another agent
-  open   open a link or file that is on screen
+  say        see what every agent does and who waits for you, and answer
+  open       open a link or file that is on screen
 """
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import sys
 
+from host import ReachError, folder_of, get_snapshot, here, notify, read_config, request, state_path
 import links
-from terminal import MOVES, Terminal, choose, clean, edit, fit
+import status
+from terminal import DIM, MOVES, YELLOW, Terminal, choose, clean, edit, fit
 
 AGENT_KEYS = "123456789asdfghlzxvbnmpqwertyuio"  # without j and k, which move the selection
 LINK_KEYS = "asdfghlqwertyuiopzxcvbnm123456789"
@@ -23,74 +26,95 @@ OPENER = "open" if sys.platform == "darwin" else "xdg-open"
 RUNNABLE = {".action", ".app", ".command", ".desktop", ".jar", ".mpkg", ".pkg", ".terminal", ".tool", ".workflow"}
 
 
-class ReachError(Exception):
-    pass
-
-
-def request(method, **params):
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(10)
-        connection.connect(os.environ["HERDR_SOCKET_PATH"])
-        message = {"id": "reach", "method": method, "params": params}
-        connection.sendall(json.dumps(message).encode() + b"\n")
-        with connection.makefile("rb") as stream:
-            reply = json.loads(stream.readline() or b"{}")
-    if "result" not in reply:
-        raise ReachError(reply.get("error", {}).get("message", "no reply from Herdr"))
-    return reply["result"]
-
-
-def notify(title, body=""):
-    request("notification.show", title=title, body=body)
-
-
-def here():
-    """The pane below the popup."""
-    return json.loads(os.environ["HERDR_PLUGIN_CONTEXT_JSON"]).get("focused_pane_id")
-
-
 # --- say -------------------------------------------------------------------
 
 
-def agent_items(snapshot, current):
-    """Every other agent, under the key homerow shows for it, or else under the next free one."""
+def describe(agent):
+    session = agent.get("agent_session") or {}
+    try:
+        newest = status.read_log(agent.get("agent"), session.get("value") if session.get("kind") == "id" else None)
+    except OSError:
+        newest = {}
+    return status.describe(newest, working=agent["agent_status"] == "working")
+
+
+def title_of(agent):
+    title, kind = clean(agent.get("terminal_title_stripped") or ""), agent.get("agent") or "agent"
+    # The title of a branched Claude session is an old prompt, and some agents show their command line.
+    return "" if title.endswith("(Branch)") or title.startswith(f"{kind} -") else title or kind
+
+
+def more(about):
+    """What it was asked, what the job is about and where it stands, as far as the log tells."""
+    request = fit(clean(status.plain(about["request"])), 300)
+    latest = "" if about["summary"] == about["recap"] else clean(about["summary"])
+    parts = (("Asked", request), ("Recap", clean(about["recap"])), ("Latest", latest))
+    return [f"{name + ':':8}{text}" for name, text in parts if text]
+
+
+def agent_items(snapshot, current, details, now):
+    """Every other agent, those that wait for you first, the longest wait on top.
+
+    Each has the key homerow shows for it, or else the next free one.
+    """
     tokens = {pane["pane_id"]: pane.get("tokens", {}).get("homerow") or "" for pane in snapshot["panes"]}
     workspaces = {workspace["workspace_id"]: workspace["label"] for workspace in snapshot["workspaces"]}
     keys = {pane: label[1:-1] for pane, label in tokens.items() if re.fullmatch(r"\[.\]", label)}
     keys = {pane: key for pane, key in keys.items() if key not in MOVES}
     free = iter([key for key in AGENT_KEYS if key not in keys.values()])
     items = []
-    for agent in snapshot["agents"]:
-        pane, status = agent["pane_id"], agent["agent_status"]
+    for agent, about in zip(snapshot["agents"], details):
+        pane, state = agent["pane_id"], agent["agent_status"]
         key = keys.get(pane) or next(free, "")
         if pane == current:
             continue
         workspace = clean(workspaces.get(agent["workspace_id"], ""))
-        title = clean(agent.get("terminal_title_stripped") or "") or agent.get("agent") or "agent"
-        blocked = status == "blocked"  # Herdr refuses to type into an open question
-        note = "has a question for you" if blocked else status
+        title = title_of(agent)
+        note, detail, rank = state, (clean(about["summary"]), DIM), (2, 0)
+        if state == "blocked":
+            note, detail, rank = "waiting", ("Has an open question. Pick it to go there.", YELLOW), (0, 0)
+        elif about["question"]:
+            note, detail = f"waiting {status.age(about['since'], now)}", (clean(about["question"]), YELLOW)
+            rank = (1, about["since"].timestamp())
         items.append(
-            {"key": key, "label": f"{workspace} · {title}", "note": note, "disabled": blocked, "pane": pane}
-        )
-    return items
+            {"key": key, "label": " · ".join(filter(None, (workspace, title))), "note": note, "detail": detail,
+             "more": more(about), "rank": rank, "blocked": state == "blocked", "pane": pane, "about": about}
+        )  # fmt: skip
+    return sorted(items, key=lambda item: item["rank"])
+
+
+def context(about):
+    """What to show above the answer: the recap, then the reply that is being answered."""
+    reply = status.plain(about["reply"])
+    parts = [part.strip() for part in re.split(r"\n\s*\n", reply) if part.strip()]
+    if about["summary"] and about["summary"] not in reply:
+        parts.append("↳ " + about["summary"])
+    lines = [line for part in parts for line in (*part.split("\n"), "")]
+    return ["".join(c for c in line if c.isprintable()) for line in lines[:-1]]
 
 
 def last_target():
-    name = re.sub(r"[^A-Za-z0-9]", "_", os.environ["HERDR_SOCKET_PATH"])
-    return Path(os.environ["HERDR_PLUGIN_STATE_DIR"], name + ".last")
+    return state_path(re.sub(r"[^A-Za-z0-9]", "_", os.environ["HERDR_SOCKET_PATH"]) + ".last")
 
 
 def say(terminal):
-    items = agent_items(request("session.snapshot")["snapshot"], here())
+    snapshot = get_snapshot()
+    with ThreadPoolExecutor(8) as pool:
+        details = list(pool.map(describe, snapshot["agents"]))
+    items = agent_items(snapshot, here(), details, datetime.now(timezone.utc))
     if not items:
         return notify("Nobody to message", "There is no other agent")
+    waiting = sum(item["rank"][0] < 2 for item in items)
     last = last_target()
-    previous = last.read_text() if last.exists() else ""
+    previous = last.read_text() if last.exists() and not waiting else ""
     selected = next((index for index, item in enumerate(items) if item["pane"] == previous), 0)
-    item = choose(terminal, "Message which agent?", items, selected)
+    item = choose(terminal, f"Agents · {waiting or 'nobody'} waiting for you", items, selected)
+    if item and item["blocked"]:  # Herdr refuses to type into an open question
+        request("agent.focus", target=item["pane"])
+        return None
     text, problem = "", ""
     while item:
-        text = edit(terminal, f"To [{item['key']}] {item['label']}", text, problem)
+        text = edit(terminal, f"To [{item['key']}] {item['label']}", text, problem, context(item["about"]))
         if text is None:
             return None
         try:
@@ -109,17 +133,7 @@ def say(terminal):
 
 def read_rules():
     """The user's own commands: {"url": [...], "file": [...], ".md": [...]}"""
-    path = Path(os.environ["HERDR_PLUGIN_CONFIG_DIR"], "config.toml")
-    if not path.exists():
-        return {}
-    try:
-        import tomllib
-    except ImportError:
-        raise ReachError("config.toml needs Python 3.11 or later") from None
-    try:
-        rules = tomllib.loads(path.read_text(encoding="utf-8")).get("open", {})
-    except ValueError as error:
-        raise ReachError(f"config.toml: {error}") from None
+    rules = read_config().get("open", {})
     for name, command in rules.items():
         if not (isinstance(command, list) and command and all(isinstance(part, str) for part in command)):
             raise ReachError(f'config.toml: "{name}" must be a list like ["code", "--goto"]')
@@ -146,12 +160,12 @@ def shorten_path(path, folder):
 
 
 def open_link(terminal):
-    snapshot = request("session.snapshot")["snapshot"]
+    snapshot = get_snapshot()
     pane = next((pane for pane in snapshot["panes"] if pane["pane_id"] == here()), None)
     if not pane:
         raise ReachError("the pane is gone")
     rules = read_rules()
-    folder = pane.get("foreground_cwd") or pane.get("cwd") or str(Path.home())
+    folder = folder_of(pane)
     columns = next(
         shown["rect"]["width"]
         for layout in snapshot["layouts"]

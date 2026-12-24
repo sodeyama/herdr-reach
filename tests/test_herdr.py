@@ -1,5 +1,6 @@
 """End-to-end tests against a real Herdr. Set HERDR_BIN to test a specific binary."""
 
+import json
 import os
 import shutil
 import unittest
@@ -67,7 +68,7 @@ class HerdrTest(unittest.TestCase):
     def test_a_message_reaches_the_agent_and_you_stay_where_you_are(self):
         self.agent("api")
         web = self.agent("web")
-        self.popup(",", "Message which agent?")
+        self.popup(",", "waiting for you")
         self.type("2")
         self.shows("To [2] web")
         self.type("テストを直して")
@@ -78,7 +79,7 @@ class HerdrTest(unittest.TestCase):
         self.assertEqual(self.herdr.focused(), self.pane)
         self.assertFalse((self.herdr.root / "api/received").read_text())
 
-        self.popup(",", "Message which agent?")  # the last agent is selected again
+        self.popup(",", "waiting for you")  # the last agent is selected again
         self.type("\r")
         self.shows("To [2] web")
         self.type("again\r")
@@ -86,14 +87,15 @@ class HerdrTest(unittest.TestCase):
 
     def test_full_rows_keep_their_last_character(self):
         self.agent("api")
-        self.popup(",", "Message which agent?")
+        self.popup(",", "waiting for you")
         self.type("1" + "語" * 100)
         for _ in range(3):  # every redraw changes the width, so rows end in full and in half cells
-            self.assertEqual(self.herdr.screen().count("語"), 100)
+            self.herdr.redraw()
+            self.assertEqual(self.herdr.screen(taller=True).count("語"), 100)
 
     def test_escape_sends_nothing(self):
         api = self.agent("api")
-        self.popup(",", "Message which agent?")
+        self.popup(",", "waiting for you")
         self.type("1never")
         self.shows("To [1] api")
         self.type("\x1b")
@@ -102,11 +104,35 @@ class HerdrTest(unittest.TestCase):
         self.shows("back in the 42 shell")
         self.assertEqual(api.read_text(), "")
 
-    def test_an_agent_with_a_question_cannot_be_picked(self):
+    def test_an_open_question_takes_you_there(self):
         self.agent("api", "blocked")
-        self.popup(",", "has a question for you")
-        self.type("1\r")
-        self.assertNotIn("To [1]", self.herdr.screen())
+        self.popup(",", "Has an open question")
+        self.shows("1 waiting for you")
+        self.type("1")
+        self.assertTrue(self.herdr.wait(lambda: self.herdr.focused() != self.pane), "still in the same pane")
+
+    def test_a_question_at_the_end_of_a_turn_is_listed_and_answered(self):
+        self.agent("api")
+        web = self.agent("web")
+        session = "0f0f0f0f-1111-2222-3333-444444444444"
+        log = self.herdr.root / f".claude/projects/web/{session}.jsonl"
+        log.parent.mkdir(parents=True)
+        text = "The tests pass.\n\nMay I merge it?"
+        reply = {"type": "assistant", "timestamp": "2026-01-01T00:00:00Z", "message": {"content": [{"type": "text", "text": text}]}}
+        log.write_text(json.dumps(reply) + "\n")
+        pane = next(a["pane_id"] for a in self.herdr.call("agent", "list")["agents"] if a["cwd"].endswith("/web"))
+        self.herdr.run(
+            "pane", "report-agent", pane, "--source", "herdr:claude", "--agent", "claude", "--state", "idle",
+            "--agent-session-id", session,
+        )  # fmt: skip
+        self.popup(",", "1 waiting for you")
+        self.shows("May I merge it?")
+        self.type("\r")  # the one who waits is on top
+        self.shows("To [2] web")
+        self.shows("The tests pass.")
+        self.type("yes\r")
+        self.arrives(web, "yes")
+        self.assertEqual(self.herdr.focused(), self.pane)
 
     def test_links_and_files_on_screen_open(self):
         log = self.opens_with("url", ".md")

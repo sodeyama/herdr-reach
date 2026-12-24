@@ -23,7 +23,7 @@ NAMES = {
     "\x15": "clear", "\x17": "word",
 }  # fmt: skip
 MOVES = {"j": "down", "k": "up"}  # in lists, so no item can have these keys
-BOLD, DIM, REVERSE, RED = "1", "2", "7", "31"
+BOLD, DIM, REVERSE, RED, YELLOW = "1", "2", "7", "31", "33"
 
 
 def cells(character):
@@ -142,11 +142,14 @@ class Terminal:
 def choose(terminal, heading, items, selected=0):
     """Pick one of the items with its key, or with j, k, the arrows and Enter. None when cancelled.
 
-    An item is a dict with key, label, note and, when it cannot be picked, disabled.
+    An item is a dict with key, label and note. With a detail, a (text, style) pair, every item
+    takes a second line. If there is room below the list, it shows the lines the selected item has
+    under "more".
     """
+    size = 2 if any("detail" in item for item in items) else 1
     while True:
         columns, lines = shutil.get_terminal_size()
-        room = max(1, lines - 2)
+        room = max(1, (lines - 2) // size)
         first = max(0, min(selected - room // 2, len(items) - room))
         shown = [(fit(heading, columns), BOLD), ("", "0")]
         for index, item in enumerate(items[first : first + room], first):
@@ -154,8 +157,14 @@ def choose(terminal, heading, items, selected=0):
             note = f"  {item['note']} " if item["note"] else ""
             label = fit(item["label"], columns - width(key + note), middle=True)
             gap = " " * (columns - width(key + label + note))
-            style = REVERSE if index == selected else DIM if item.get("disabled") else "0"
-            shown.append((fit(key + label + gap + note, columns), style))
+            shown.append((fit(key + label + gap + note, columns), REVERSE if index == selected else "0"))
+            if size == 2:
+                detail, style = item.get("detail", ("", DIM))
+                shown.append((fit("     " + detail, columns), style))
+        below = [row for line in items[selected].get("more", ()) for row in wrap(line, 0, columns)[0]]
+        spare = lines - len(shown) - 1
+        if below and spare > 1:
+            shown += [("─" * columns, DIM), *((row, "0") for row in below[:spare])]
         terminal.draw(shown)
         name, text = terminal.key()
         # Full-width letters come from input methods that are still switched on.
@@ -167,30 +176,32 @@ def choose(terminal, heading, items, selected=0):
             selected = (selected + (1 if name == "down" else -1)) % len(items)
         for index, item in enumerate(items):
             if (key and key == item["key"]) or (name == "enter" and index == selected):
-                selected = index
-                if not item.get("disabled"):
-                    return item
+                return item
 
 
-def edit(terminal, heading, text="", problem=""):
-    """A text field. Enter returns the text, Esc returns None."""
+def edit(terminal, heading, text="", problem="", above=(), action="send", hint="", optional=False):
+    """A text field below some lines to refer to. Enter returns the text, Esc returns None."""
     cursor = len(text)
+    hint = hint or f"enter {action} · alt+enter new line · esc cancel"
     while True:
         columns, lines = shutil.get_terminal_size()
         rows, (row, column) = wrap(text, cursor, columns)
-        room = max(1, lines - 4)
+        # Of the lines above, the end matters most: that is where a question stands.
+        context = [line for part in above for line in wrap(part, 0, columns)[0]][-max(0, lines - 9) :]
+        top = [(line, DIM) for line in context] + [("─" * columns, DIM)] * bool(context)
+        room = max(1, lines - 4 - len(top))
         first = max(0, row - room + 1)
-        footer = (problem, RED) if problem else ("enter send · alt+enter new line · esc cancel", DIM)
+        footer = (problem, RED) if problem else (hint, DIM)
         body = [(line, "0") for line in rows[first : first + room]]
-        shown = [(fit(heading, columns), BOLD), ("", "0"), *body, ("", "0"), (fit(footer[0], columns), footer[1])]
-        terminal.draw(shown, (row - first + 2, column))
+        shown = [(fit(heading, columns), BOLD), ("", "0"), *top, *body, ("", "0"), (fit(footer[0], columns), footer[1])]
+        terminal.draw(shown, (row - first + 2 + len(top), column))
         name, typed = terminal.key()
         problem = ""
         if name == "newline":
             typed = "\n"
         if name == "cancel":
             return None
-        if name == "enter" and text.strip():
+        if name == "enter" and (optional or text.strip()):
             return text
         if typed:
             text = text[:cursor] + typed + text[cursor:]
