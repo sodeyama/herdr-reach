@@ -6,10 +6,13 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import delegate
+import host
 import links
 import reach
 import status
@@ -129,7 +132,7 @@ class AgentTest(unittest.TestCase):
     def test_agents_never_get_the_keys_that_move_the_selection(self):
         items = self.items(["[1]", "[j]", "[k]", "[a]"], ["idle"] * 4)
         self.assertEqual([item["key"] for item in items], ["2", "3", "a"])
-        self.assertFalse(set("jk") & set(reach.AGENT_KEYS + reach.LINK_KEYS))
+        self.assertFalse(set("jk") & set(reach.AGENT_KEYS + reach.LINK_KEYS + delegate.KEYS))
 
     def test_keys_without_homerow_do_not_depend_on_where_you_are(self):
         self.assertEqual([item["key"] for item in self.items([None] * 3, ["idle"] * 3, "p2")], ["1", "3"])
@@ -207,6 +210,33 @@ class StatusTest(unittest.TestCase):
     def test_age(self):
         for ago, expected in ((timedelta(seconds=20), "0m"), (timedelta(hours=47), "47h"), (timedelta(days=3), "3d")):
             self.assertEqual(status.age(NOW - ago, NOW), expected)
+
+
+class DelegateTest(unittest.TestCase):
+    def test_branch_names(self):
+        now = time.struct_time((2026, 1, 9, 8, 5, 0, 0, 9, 0))
+        for text, taken, expected in (
+            ("Fix the login page, please, right now", (), "fix-the-login-page-please"),
+            ("Issue #4975 を直して\nあとで push", (), "issue-4975"),
+            ("https://a.dev/x を見て直して", (), "task-0109-0805"),
+            ("テストを直して", ("task-0109-0805",), "task-0109-0805-2"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(delegate.suggest_branch(text, lambda name: name in taken, now), expected)
+
+    def test_where_the_worktree_goes(self):
+        self.assertIsNone(delegate.checkout_path(None, "/src/api", "fix/x"))
+        self.assertEqual(delegate.checkout_path("/w/{repo}-{branch}", "/src/api", "fix/x"), "/w/api-fix-x")
+        with self.assertRaises(host.ReachError):
+            delegate.checkout_path("/w/{name}", "/src/api", "x")
+
+    def test_agents_come_from_your_config_or_from_what_is_installed(self):
+        own = [{"name": "work", "command": "claude --model opus"}]
+        self.assertEqual(delegate.read_agents({"agents": own}), own)
+        with mock.patch.object(delegate.shutil, "which", lambda name: name == "codex"):
+            self.assertEqual(delegate.read_agents({}), [{"name": "codex", "command": "codex"}])
+        with self.assertRaises(host.ReachError):
+            delegate.read_agents({"agents": [{"name": "work"}]})
 
 
 class TextTest(unittest.TestCase):

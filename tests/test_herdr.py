@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 import unittest
 
 from sandbox import CONFIG, Sandbox
@@ -13,6 +14,10 @@ KEYS = """
 key = "prefix+,"
 type = "plugin_action"
 command = "sodeyama.reach.say"
+[[keys.command]]
+key = "prefix+0"
+type = "plugin_action"
+command = "sodeyama.reach.delegate"
 [[keys.command]]
 key = "prefix+."
 type = "plugin_action"
@@ -133,6 +138,59 @@ class HerdrTest(unittest.TestCase):
         self.type("yes\r")
         self.arrives(web, "yes")
         self.assertEqual(self.herdr.focused(), self.pane)
+
+    def repository(self):
+        """Turn the folder of the current pane into a repository, and set up an agent for it."""
+        folder = self.herdr.root / "here"
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        for command in (("init", "-q", "-b", "main"), (*identity, "commit", "-q", "--allow-empty", "-m", "x")):
+            subprocess.run(["git", "-C", str(folder), *command], check=True, env=self.herdr.env)
+        fake = self.herdr.root / "fake-agent"
+        fake.write_text("""#!/bin/sh
+printf '%s' "$1" > request
+exec python3 -c 'import os; os.execv("/bin/cat", ["claude"])'
+""")
+        fake.chmod(0o755)
+        config = self.herdr.root / "herdr/plugins/config/sodeyama.reach/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(f"""[delegate]
+path = "{self.herdr.root}/{{repo}}-{{branch}}"
+[[delegate.agents]]
+name = "first"
+command = "false"
+[[delegate.agents]]
+name = "second"
+command = "{fake}"
+""")
+        self.herdr.pump(1)
+
+    def test_a_request_goes_to_a_new_agent_in_its_own_worktree(self):
+        self.repository()
+        self.popup("0", "New agent for here")
+        self.type("2")
+        self.shows("What should second do in here?")
+        request = "Fix issue 12\n\tit's \"broken\" $(touch oops) `x` !!"
+        self.type(f"\x1b[200~{request}\x1b[201~\r")
+        self.shows("Name of the new branch")
+        self.shows("fix-issue-12")
+        self.type("\r")
+        checkout = self.herdr.root / "here-fix-issue-12"
+        self.arrives(checkout / "request", request)
+        self.assertFalse((checkout / "oops").exists())
+        self.assertEqual(self.herdr.focused(), self.pane)
+        self.assertTrue(
+            self.herdr.wait(lambda: any(a["cwd"] == str(checkout) for a in self.herdr.call("agent", "list")["agents"]))
+        )
+
+    def test_a_request_can_go_to_the_folder_itself(self):
+        self.repository()
+        self.popup("0", "New agent for here")
+        self.type("2")
+        self.shows("What should second do")
+        self.type("調べて\r")
+        self.shows("Name of the new branch")
+        self.type("\x15\r")
+        self.arrives(self.herdr.root / "here/request", "調べて")
 
     def test_links_and_files_on_screen_open(self):
         log = self.opens_with("url", ".md")

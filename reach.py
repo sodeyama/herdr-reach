@@ -2,6 +2,7 @@
 """reach: do things elsewhere in Herdr without leaving your pane. Herdr runs these in a popup.
 
   say        see what every agent does and who waits for you, and answer
+  delegate   hand a request to a new agent in a worktree of its own
   open       open a link or file that is on screen
 """
 
@@ -14,6 +15,7 @@ import re
 import subprocess
 import sys
 
+from delegate import delegate, start
 from host import ReachError, folder_of, get_snapshot, here, notify, read_config, request, state_path
 import links
 import status
@@ -203,7 +205,10 @@ def launch(command, folder):
 
 
 def main(arguments):
-    commands = {"say": say, "open": open_link}
+    commands = {"say": say, "delegate": delegate, "open": open_link}
+    if len(arguments) == 2 and arguments[0] == "start":  # what delegate runs in the background
+        start(json.loads(arguments[1]))
+        return 0
     if len(arguments) != 1 or arguments[0] not in commands or "HERDR_PLUGIN_CONTEXT_JSON" not in os.environ:
         print(__doc__.strip(), file=sys.stderr)
         return 2
