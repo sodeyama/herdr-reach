@@ -6,6 +6,7 @@ Reach everything else in [Herdr](https://herdr.dev) from the pane you are in.
 
 - **See what every agent is doing.** Yours on top, then those with a question for you. Go there, or answer from where you are.
 - **Hand a request to a new agent.** Pick which one, type the request. It starts in a Git worktree of its own.
+- **Compact the sessions that are nearly full.** All at once, instead of typing `/compact` in each.
 - **Open a link or file that is on screen.** Every one gets a key. No mouse.
 
 It pairs well with [homerow](https://github.com/sodeyama/herdr-homerow): when homerow is installed, reach shows the same key for each agent. Only `j` and `k` differ, because they move the selection.
@@ -19,7 +20,7 @@ git clone https://github.com/sodeyama/herdr-reach
 herdr plugin link herdr-reach
 ```
 
-Then choose three keys in Herdr's `config.toml` and run `herdr server reload-config`:
+Then choose four keys in Herdr's `config.toml` and run `herdr server reload-config`:
 
 ```toml
 [[keys.command]]
@@ -33,6 +34,12 @@ key = "prefix+0"
 type = "plugin_action"
 command = "sodeyama.reach.delegate"
 description = "hand a request to a new agent"
+
+[[keys.command]]
+key = "prefix+m"
+type = "plugin_action"
+command = "sodeyama.reach.compact"
+description = "compact the full sessions"
 
 [[keys.command]]
 key = "prefix+."
@@ -82,6 +89,25 @@ An agent in an approval or question dialog is marked too. Herdr doesn't type int
 
 The worktree starts from the newest commit of the default branch on `origin`. You stay where you are, and a notification tells you when the agent is at work, or when it asks something first, such as whether to trust the folder. If anything goes wrong, the notification says where your request is saved. Requests are kept for a week.
 
+### Compact
+
+```text
+Compact · 2 marked
+enter compact the marked ones · space or key mark · esc cancel
+ [4] ✓ api · Rotate the signing keys                              idle · 91%
+     Shall I merge #48 now, or wait for the release?
+ [1] ✓ web · Fix the login page                                working · 74%
+     Two of the five tests still fail. Looking at the redirect.
+ [2]   docs                                                unsent text · 66%
+     Rewriting the install guide. The next step is the Linux part.
+```
+
+Your Claude Code sessions, the fullest on top. Those at 60% or more are marked. Change the marks if you like and press Enter: each marked session gets `/compact`, and you stay where you are. One that is working finishes its turn first.
+
+reach leaves a session alone when you have typed something there without sending it, or when it is in an approval or question dialog.
+
+The percentage comes from your [status line](https://code.claude.com/docs/en/statusline), if it shows one after `ctx` or `context`, like `ctx:84%`. Without it you see the number of tokens instead, and nothing is marked at first.
+
 ### Links and files
 
 The list covers what the pane shows right now, starting from the bottom. Files are offered only when they exist. Relative paths start at the pane's current folder. A link that seems to continue on the next line is offered twice: whole, marked `joined lines`, and as it stands on its line.
@@ -111,6 +137,26 @@ command = "codex --model gpt-6.2-sol"
 ```
 
 They get the keys `1`, `2`, `3` and so on, in this order. The command is typed into a new shell with the request as its last argument, so your aliases and shell functions work too.
+
+### Compacting
+
+These are the defaults:
+
+```toml
+[compact]
+threshold = 60        # mark sessions from this percentage on
+command = "/compact"  # add what the summary should focus on, if you like
+before = ""           # a command to send first
+saved = ""            # the file that command writes
+```
+
+`before` is for a command of your own that writes down where the work stands, so that it survives compacting. Claude Code runs it to the end before it compacts. With `saved`, reach skips it when the session wrote that file at the end of its work. `{session}` stands for the session id:
+
+```toml
+[compact]
+before = "/handoff"
+saved = "~/.claude/handoff/{session}.md"
+```
 
 ### Opening links and files
 
