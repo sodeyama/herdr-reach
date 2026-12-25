@@ -6,6 +6,7 @@
 
 - **すべてのエージェントの状況を見る。** 一番上が自分のセッション、次が質問をして待っているものです。そこへ移動することも、いまの場所から答えることもできます。
 - **新しいエージェントに任せる。** 任せる先を選んで依頼を書くと、専用の Git worktree で作業が始まります。
+- **いっぱいに近いセッションをまとめて compact する。** 1 つずつ `/compact` を打って回る必要がなくなります。
 - **画面に出ているリンクやファイルを開く。** 1 つずつにキーが付くので、マウスは要りません。
 
 [homerow](https://github.com/sodeyama/herdr-homerow) と一緒に使うと、エージェントのキーが homerow の表示と同じになります。違うのは、選択の移動に使う `j` と `k` だけです。
@@ -19,7 +20,7 @@ git clone https://github.com/sodeyama/herdr-reach
 herdr plugin link herdr-reach
 ```
 
-次に、Herdr の `config.toml` に 3 つのキーを足して、`herdr server reload-config` を実行します。
+次に、Herdr の `config.toml` に 4 つのキーを足して、`herdr server reload-config` を実行します。
 
 ```toml
 [[keys.command]]
@@ -33,6 +34,12 @@ key = "prefix+0"
 type = "plugin_action"
 command = "sodeyama.reach.delegate"
 description = "hand a request to a new agent"
+
+[[keys.command]]
+key = "prefix+m"
+type = "plugin_action"
+command = "sodeyama.reach.compact"
+description = "compact the full sessions"
 
 [[keys.command]]
 key = "prefix+."
@@ -84,6 +91,25 @@ worktree は、`origin` の既定ブランチの最新のコミットから作�
 
 依頼が日本語だけのときは、ブランチ名の候補が `task-0110-0930` のような日時になります。`Issue #48` のような英数字があれば、そこから作ります。
 
+### まとめて compact する
+
+```text
+Compact · 2 marked
+enter compact the marked ones · space or key mark · esc cancel
+ [4] ✓ api · 署名キーの入れ替え                                   idle · 91%
+     #48 をいまマージしてよいですか？ それともリリースまで待ちますか？
+ [1] ✓ web · ログイン画面の修正                                working · 74%
+     5 件のうち 2 件のテストがまだ失敗します。転送の処理を調べます。
+ [2]   docs                                                unsent text · 66%
+     導入手順を書き直しています。次は Linux の部分です。
+```
+
+Claude Code のセッションが、コンテキストの使用率が高い順に並びます。60% 以上のものには最初から印が付いています。必要なら印を付け外しして Enter を押すと、印の付いたセッションすべてに `/compact` を送ります。画面はいまのペインのままです。作業中のセッションは、いまの返答を終えてから compact します。
+
+入力欄に書きかけの文があるセッションと、承認や質問のダイアログを開いているセッションには送りません。
+
+使用率は[ステータスライン](https://code.claude.com/docs/ja/statusline)から読みます。`ctx:84%` のように、`ctx` か `context` に続けて表示されている必要があります。表示がなければ代わりにトークン数を出し、最初の印は付けません。
+
 ### リンクとファイル
 
 ペインにいま見えているものを、下から順に並べます。ファイルは実在するものだけが出ます。相対パスは、ペインのいまのフォルダから探します。次の行に続いていそうなリンクは、つなげたもの（`joined lines` の印付き）と、その行だけのものの 2 つが出ます。
@@ -113,6 +139,26 @@ command = "codex --model gpt-6.2-sol"
 ```
 
 上から順に `1`、`2`、`3` のキーが付きます。コマンドは新しいシェルに打ち込まれ、最後の引数として依頼文が付きます。そのため、エイリアスやシェル関数も使えます。
+
+### まとめて compact するときの設定
+
+既定値は次のとおりです。
+
+```toml
+[compact]
+threshold = 60        # この使用率から、最初に印を付ける
+command = "/compact"  # 要約で重視してほしいことを後ろに書き足せます
+before = ""           # 先に送るコマンド
+saved = ""            # そのコマンドが書くファイル
+```
+
+`before` には、作業の状態を書き残す自作のコマンドを指定します。compact で失われやすい情報を残すためのものです。Claude Code は、これを最後まで実行してから compact します。`saved` も書いておくと、作業の終わりにそのファイルが書かれているセッションでは `before` を省きます。`{session}` はセッション ID に置き換わります。
+
+```toml
+[compact]
+before = "/handoff"
+saved = "~/.claude/handoff/{session}.md"
+```
 
 ### リンクとファイルの開き方
 
