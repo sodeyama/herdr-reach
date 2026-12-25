@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from host import ReachError, config_path, folder_of, get_snapshot, here, notify, read_config, request, state_path
+from host import ReachError, config_path, folder_of, get_snapshot, here, notify, read_config, request, state_path, wait_for
 from terminal import choose, clean, edit, fit
 
 KNOWN = ("claude", "codex", "gemini", "opencode")  # offered when the config names no agents
@@ -156,15 +156,6 @@ def base_of(root):
         if commit:
             return commit
     return None  # Herdr then starts from the current commit
-
-
-def wait_for(condition, seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.2)
-    return False
 
 
 def start(job):
