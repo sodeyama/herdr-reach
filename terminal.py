@@ -139,6 +139,43 @@ class Terminal:
         return ("text", match.group()) if match.group().isprintable() else ("", "")
 
 
+def draw_list(terminal, heading, items, selected, above=(), hint=""):
+    """A heading, a hint and as many of the items around the selected one as fit."""
+    size = 2 if any("detail" in item for item in items) else 1
+    columns, lines = shutil.get_terminal_size()
+    top = [(row, style) for text, style in above for row in wrap(text, 0, columns)[0]][: max(0, min(lines // 3, lines - 5))]
+    top += [("─" * columns, DIM)] * bool(top)
+    room = max(1, (lines - 2 - len(top)) // size)
+    first = max(0, min(selected - room // 2, len(items) - room))
+    shown = [*top, (fit(heading, columns), BOLD), (fit(hint, columns), DIM)]
+    for index, item in enumerate(items[first : first + room], first):
+        key = f" [{item['key']}] " if item["key"] else "     "
+        note = f"  {item['note']} " if item["note"] else ""
+        label = fit(item["label"], columns - width(key + note), middle=True)
+        gap = " " * (columns - width(key + label + note))
+        shown.append((fit(key + label + gap + note, columns), REVERSE if index == selected else "0"))
+        if size == 2:
+            detail, style = item.get("detail", ("", DIM))
+            shown.append((fit("     " + detail, columns), style))
+    more = items[selected].get("more", ()) if items else ()
+    below = [row for line in more for row in wrap(line, 0, columns)[0]]
+    spare = lines - len(shown) - 1
+    if below and spare > 1:
+        shown += [("─" * columns, DIM), *((row, "0") for row in below[:spare])]
+    terminal.draw(shown)
+
+
+def list_key(terminal, items, selected):
+    """The next key in a list: its name, the item it belongs to if any, and what is selected now."""
+    name, text = terminal.key()
+    # Full-width letters come from input methods that are still switched on.
+    key = unicodedata.normalize("NFKC", text)
+    name = MOVES.get(key, "space" if key == " " else name)
+    if items and name in ("up", "down"):
+        selected = (selected + (1 if name == "down" else -1)) % len(items)
+    return name, next((item for item in items if key and key == item["key"]), None), selected
+
+
 def choose(terminal, heading, items, above=(), hint="", tab=False):
     """Pick one of the items with its key, or with j, k, the arrows and Enter. None when cancelled.
 
@@ -148,42 +185,15 @@ def choose(terminal, heading, items, above=(), hint="", tab=False):
     With tab, that key picks the selected item too, and the result has "tab" set.
     """
     selected = 0
-    size = 2 if any("detail" in item for item in items) else 1
     while True:
-        columns, lines = shutil.get_terminal_size()
-        top = [(row, style) for text, style in above for row in wrap(text, 0, columns)[0]][: max(0, min(lines // 3, lines - 5))]
-        top += [("─" * columns, DIM)] * bool(top)
-        room = max(1, (lines - 2 - len(top)) // size)
-        first = max(0, min(selected - room // 2, len(items) - room))
-        shown = [*top, (fit(heading, columns), BOLD), (fit(hint, columns), DIM)]
-        for index, item in enumerate(items[first : first + room], first):
-            key = f" [{item['key']}] " if item["key"] else "     "
-            note = f"  {item['note']} " if item["note"] else ""
-            label = fit(item["label"], columns - width(key + note), middle=True)
-            gap = " " * (columns - width(key + label + note))
-            shown.append((fit(key + label + gap + note, columns), REVERSE if index == selected else "0"))
-            if size == 2:
-                detail, style = item.get("detail", ("", DIM))
-                shown.append((fit("     " + detail, columns), style))
-        more = items[selected].get("more", ()) if items else ()
-        below = [row for line in more for row in wrap(line, 0, columns)[0]]
-        spare = lines - len(shown) - 1
-        if below and spare > 1:
-            shown += [("─" * columns, DIM), *((row, "0") for row in below[:spare])]
-        terminal.draw(shown)
-        name, text = terminal.key()
-        # Full-width letters come from input methods that are still switched on.
-        key = unicodedata.normalize("NFKC", text)
-        name = MOVES.get(key, name)
+        draw_list(terminal, heading, items, selected, above, hint)
+        name, item, selected = list_key(terminal, items, selected)
         if name == "cancel":
             return None
-        if items and name in ("up", "down"):
-            selected = (selected + (1 if name == "down" else -1)) % len(items)
         if tab and items and name == "tab":
             return {**items[selected], "tab": True}
-        for index, item in enumerate(items):
-            if (key and key == item["key"]) or (name == "enter" and index == selected):
-                return item
+        if item or (items and name == "enter"):
+            return item or items[selected]
 
 
 def edit(terminal, heading, text="", problem="", above=(), action="send", hint="", optional=False):

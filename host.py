@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import time
 
 
 class ReachError(Exception):
@@ -60,3 +61,12 @@ def read_config():
 
 def state_path(name):
     return Path(os.environ["HERDR_PLUGIN_STATE_DIR"], name)
+
+
+def wait_for(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.2)
+    return False
