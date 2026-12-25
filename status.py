@@ -102,6 +102,23 @@ def read_log(agent, session):
     return newest
 
 
+def context_size(session):
+    """The tokens a Claude Code session holds, or None when it can't tell, as right after compacting."""
+    path = find_log("claude", session)
+    for line in last_lines(path) if path else ():
+        try:
+            entry = json.loads(line)
+            if entry.get("subtype") == "compact_boundary":
+                return None
+            usage = (entry.get("message") or {}).get("usage") if not entry.get("isSidechain") else None
+            size = sum(usage.get(f"{kind}input_tokens") or 0 for kind in ("", "cache_creation_", "cache_read_")) if usage else 0
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if size:
+            return size
+    return None
+
+
 def plain(text):
     return MARKUP.sub("", LINK.sub(r"\1", CODE.sub("", text))).strip()
 
@@ -117,7 +134,7 @@ def question_in(text):
 
 
 def describe(newest, working=False):
-    """{question, since, summary, reply, recap, request}; since is when a question began to wait."""
+    """{question, since, summary, reply, replied, recap, request}; since is when a question began to wait."""
     never = (None, "")
     (replied, reply), (asked, request), (recapped, recap) = (newest.get(k, never) for k in ("reply", "request", "recap"))
     answered = bool(asked and replied and asked > replied)
@@ -127,7 +144,10 @@ def describe(newest, working=False):
     else:  # while it works, its latest remark says more than an old recap
         summary = next((line.strip() for line in plain(reply).split("\n") if line.strip()), "") or recap
     since = replied if question else None
-    return {"question": question, "since": since, "summary": summary, "reply": reply, "recap": recap, "request": request}
+    return {
+        "question": question, "since": since, "summary": summary, "reply": reply, "replied": replied,
+        "recap": recap, "request": request,
+    }  # fmt: skip
 
 
 def age(since, now):

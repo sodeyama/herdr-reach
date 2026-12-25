@@ -153,7 +153,8 @@ def draw_list(terminal, heading, items, selected, above=(), hint=""):
         note = f"  {item['note']} " if item["note"] else ""
         label = fit(item["label"], columns - width(key + note), middle=True)
         gap = " " * (columns - width(key + label + note))
-        shown.append((fit(key + label + gap + note, columns), REVERSE if index == selected else "0"))
+        style = REVERSE if index == selected else item.get("style", "0")
+        shown.append((fit(key + label + gap + note, columns), style))
         if size == 2:
             detail, style = item.get("detail", ("", DIM))
             shown.append((fit("     " + detail, columns), style))
@@ -194,6 +195,30 @@ def choose(terminal, heading, items, above=(), hint="", tab=False):
             return {**items[selected], "tab": True}
         if item or (items and name == "enter"):
             return item or items[selected]
+
+
+def mark(terminal, heading, items, hint=""):
+    """Tick off items with their key or with Space. Enter returns those that are ticked, Esc None.
+
+    The items are like those of choose. "marked" says which are ticked at first, and those that
+    are "locked" can't be.
+    """
+    marked, selected = [bool(item.get("marked")) for item in items], 0
+    while True:
+        shown = [
+            {**item, "label": ("✓ " if ticked else "  ") + item["label"], "style": "0" if ticked else DIM}
+            for item, ticked in zip(items, marked)
+        ]
+        draw_list(terminal, f"{heading} · {sum(marked) or 'none'} marked", shown, selected, hint=hint)
+        name, item, selected = list_key(terminal, items, selected)
+        if name == "cancel":
+            return None
+        if item:
+            selected = items.index(item)
+        if (item or name == "space") and items and not items[selected].get("locked"):
+            marked[selected] = not marked[selected]
+        if name == "enter" and any(marked):
+            return [item for item, ticked in zip(items, marked) if ticked]
 
 
 def edit(terminal, heading, text="", problem="", above=(), action="send", hint="", optional=False):

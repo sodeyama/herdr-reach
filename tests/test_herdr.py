@@ -22,9 +22,21 @@ command = "sodeyama.reach.delegate"
 key = "prefix+."
 type = "plugin_action"
 command = "sodeyama.reach.open"
+[[keys.command]]
+key = "prefix+m"
+type = "plugin_action"
+command = "sodeyama.reach.compact"
 """
 # Herdr only types into a process that looks like the agent, so this is cat under another name.
 AGENT = """exec python3 -c 'import os; os.execv("/bin/cat", ["claude"])' > received"""
+
+# One with an input field and a status line, like Claude Code. $1 is how full it is, $2 a draft.
+FIELD = """#!/bin/sh
+stty -echo
+draw() { printf '\\033[2J\\033[H> old: ctx:99%%\\n❯ %s\\n\\n  ~/x ctx:%s%%' "$2" "$1"; }
+draw "$@"
+while IFS= read -r line; do printf '%s\\n' "$line" >> received; draw "$@"; done
+"""
 
 
 @unittest.skipUnless(BINARY, "herdr is not installed")
@@ -43,6 +55,17 @@ class HerdrTest(unittest.TestCase):
         self.herdr.shell(pane, AGENT)
         self.herdr.pump(0.5)
         self.herdr.agent(pane, state)
+        return self.herdr.root / name / "received"
+
+    def session(self, name, full, draft="", state="idle"):
+        pane = self.herdr.workspace(name)
+        script = self.herdr.root / "field"
+        script.write_text(FIELD)
+        launch = f"""import os; os.execv("/bin/sh", ["claude", "{script}", "{full}", "{draft}"])"""
+        self.herdr.shell(pane, f"exec python3 -c '{launch}'")
+        self.assertTrue(self.herdr.wait(lambda: f"ctx:{full}%" in self.herdr.read(pane)), self.herdr.read(pane))
+        self.herdr.agent(pane, state)
+        self.herdr.pump(0.5)
         return self.herdr.root / name / "received"
 
     def popup(self, key, heading):
@@ -203,6 +226,35 @@ command = "{fake}"
         self.popup(",", "This session · here")
         self.shows("nobody waiting for you")
         self.type("\x1b")
+
+    def test_full_sessions_are_compacted_together_and_the_others_left_alone(self):
+        config = self.herdr.root / "herdr/plugins/config/sodeyama.reach/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('[compact]\nbefore = "/notes"\n')
+        full, busy = self.session("full", 91), self.session("busy", 70, state="working")
+        left = [self.session("draft", 88, draft="wait"), self.session("asks", 80, state="blocked"), self.session("small", 59)]
+        self.popup("m", "2 marked")
+        self.shows("unsent text · 88%")
+        self.shows("open question · 80%")
+        self.type("\r")
+        for received in (full, busy):
+            self.arrives(received, "/notes\n/compact\n")
+        self.herdr.pump(1)
+        self.assertEqual([path.exists() for path in left], [False] * 3)
+        self.assertEqual(self.herdr.focused(), self.pane)
+
+    def test_marks_can_be_changed_and_escape_compacts_nothing(self):
+        full, small = self.session("full", 91), self.session("small", 20)
+        self.popup("m", "1 marked")
+        self.type("1")
+        self.shows("none marked")
+        self.type("\x1b")
+        self.assertTrue(self.herdr.wait(lambda: "none marked" not in self.herdr.screen()), "the popup is still open")
+        self.popup("m", "1 marked")
+        self.type("12\r")
+        self.arrives(small, "/compact\n")
+        self.herdr.pump(1)
+        self.assertFalse(full.exists())
 
     def test_ctrl_j_starts_a_new_line(self):
         api = self.agent("api")

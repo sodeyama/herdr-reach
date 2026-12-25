@@ -2,7 +2,7 @@ id = "sodeyama.reach"
 name = "reach"
 version = "0.1.0"
 min_herdr_version = "0.9.5"
-description = "Without leaving your pane: see what every agent is doing, go there or answer, start a new one, open links and files"
+description = "Without leaving your pane: see what every agent is doing, go there or answer, start a new one, compact the full ones, open links and files"
 platforms = ["linux", "macos"]
 
 [[actions]]
@@ -14,6 +14,11 @@ command = ["sh", "popup.sh", "say"]
 id = "delegate"
 title = "reach: hand a request to a new agent"
 command = ["sh", "popup.sh", "delegate"]
+
+[[actions]]
+id = "compact"
+title = "reach: compact the sessions whose context is nearly full"
+command = ["sh", "popup.sh", "compact"]
 
 [[actions]]
 id = "open"
@@ -35,6 +40,14 @@ placement = "popup"
 width = "70%"
 height = "50%"
 command = ["python3", "reach.py", "delegate"]
+
+[[panes]]
+id = "compact"
+title = "Compact"
+placement = "popup"
+width = "85%"
+height = "80%"
+command = ["python3", "reach.py", "compact"]
 
 [[panes]]
 id = "open"
