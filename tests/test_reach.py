@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import compact
 import delegate
 import host
 import links
@@ -215,6 +216,120 @@ class StatusTest(unittest.TestCase):
             self.assertEqual(status.age(NOW - ago, NOW), expected)
 
 
+    def test_context_size(self):
+        def reply(size, **more):
+            usage = {"input_tokens": 2, "cache_read_input_tokens": size, "cache_creation_input_tokens": None}
+            return {"type": "assistant", "message": {"usage": usage if size else {"input_tokens": 0}}, **more}
+
+        boundary = {"type": "system", "subtype": "compact_boundary"}
+        for entries, expected in (
+            ([reply(1000), reply(2000), {"type": "user", "message": {"content": "x"}}], 2002),
+            ([reply(2000), reply(9000, isSidechain=True), reply(0)], 2002),
+            ([reply(2000), boundary, {"type": "user", "message": {"content": "x"}}], None),
+            ([boundary, reply(3000)], 3002),
+            ([], None),
+        ):
+            with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HOME=home):
+                log = Path(home, ".claude/projects/x/abc.jsonl")
+                log.parent.mkdir(parents=True)
+                log.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+                self.assertEqual(status.context_size("abc"), expected)
+
+
+class CompactTest(unittest.TestCase):
+    LINE = "─" * 9
+
+    def screen(self, field, below="~/api  ctx:84%", above="❯ is ctx:99% much?"):
+        return "\r\n".join([above, self.LINE, field, self.LINE, below])
+
+    def test_what_is_typed_and_how_full_the_context_is(self):
+        gray = "\x1b[38;2;168;168;168m"
+        for field, typed in (
+            ("❯\xa0", ""),
+            (f"{gray}❯\x1b[0m\xa0", ""),
+            ("❯ half a thought", "halfathought"),
+            ("❯ \x1b[38;5;2m/model\x1b[0m", "/model"),
+            ("❯ \x1b[38;2;2;2;2mcolored\x1b[0m", "colored"),
+            ("❯\xa0\x1b[0m\x1b[2mtry this\x1b[0m", ""),
+            ("❯ \x1b[7mt\x1b[0;2mry this\x1b[0m", ""),
+            ("❯ \x1b[2mtry\x1b[22m this", "this"),
+            ("❯ x\x1b[7m \x1b[27m", "x"),
+        ):
+            with self.subTest(field):
+                self.assertEqual(compact.look(self.screen(field)), (typed, 84))
+        self.assertEqual(compact.look("just\r\na shell, ctx:84%"), (None, None))
+        self.assertEqual(compact.look("Trust this folder?\r\n❯ No, exit\r\n  Yes"), ("No,exit", None))
+
+    def test_the_status_line_can_say_it_in_other_words(self):
+        for below, expected in (
+            ("ctx 7%", 7), ("Context: 61.5% used", 61), ("\x1b[33mcontext\x1b[0m \x1b[1m90 %", 90),
+            ("Context left until auto-compact: 12%", None), ("battery 80%", None), ("", None),
+        ):  # fmt: skip
+            with self.subTest(below):
+                self.assertEqual(compact.look(self.screen("❯ ", below))[1], expected)
+
+    def item(self, field="❯ ", below="ctx:84%", state="idle", size=None, **settings):
+        agent = {"agent_status": state, "agent_session": {"value": "abc"}}
+        about = {"replied": NOW}
+        item = {"label": "api", "pane": "p1", "blocked": state == "blocked", "about": about, "agent": agent}
+        return reach.compact_item(item, self.screen(field, below), size, {**compact.DEFAULTS, **settings}, "p2")
+
+    def test_full_sessions_are_marked_unless_they_must_be_left_alone(self):
+        for arguments, marked, locked, note in (
+            ({}, True, False, "idle · 84%"),
+            ({"state": "working"}, True, False, "working · 84%"),
+            ({"threshold": 85}, False, False, "idle · 84%"),
+            ({"field": "❯ wait"}, False, True, "unsent text · 84%"),
+            ({"state": "blocked"}, False, True, "open question · 84%"),
+            ({"below": "", "size": 150_000}, False, False, "idle · 150k tokens"),
+            ({"below": ""}, False, False, "idle · ?"),
+        ):
+            with self.subTest(arguments):
+                item = self.item(**arguments)
+                self.assertEqual((item["marked"], item["locked"], item["note"]), (marked, locked, note))
+
+    def test_notes_are_only_written_when_they_are_old(self):
+        with tempfile.TemporaryDirectory() as folder:
+            notes = Path(folder, "abc.md")
+            settings = {"before": "/notes", "saved": f"{folder}/{{session}}.md"}
+            self.assertEqual(self.item()["commands"], ["/compact"])
+            self.assertEqual(self.item(**settings)["commands"], ["/notes", "/compact"])
+            for minutes, state, expected in (
+                (1, "idle", ["/compact"]),
+                (1, "working", ["/notes", "/compact"]),
+                (6, "idle", ["/notes", "/compact"]),
+                (-60, "idle", ["/compact"]),
+            ):
+                notes.write_text("x")
+                written = NOW.timestamp() - minutes * 60
+                os.utime(notes, (written, written))
+                self.assertEqual(self.item(state=state, **settings)["commands"], expected)
+
+    def test_settings(self):
+        with mock.patch.object(compact, "read_config", lambda: {"compact": {"threshold": 75}}):
+            self.assertEqual(compact.read_settings()["threshold"], 75)
+        for wrong in ({"threshold": "75"}, {"threshold": True}, {"before": ["/x"]}, {"command": ""}):
+            with mock.patch.object(compact, "read_config", lambda: {"compact": wrong}), self.assertRaises(host.ReachError):
+                compact.read_settings()
+
+    def send(self, screens):
+        sent = []
+        with mock.patch.object(compact, "read_screen", lambda pane: self.screen(screens[len(sent)])), \
+             mock.patch.object(compact, "request", lambda method, target, text: sent.append((target, text))), \
+             mock.patch.object(compact, "wait_for", lambda condition, seconds: condition()), \
+             mock.patch.object(compact.time, "sleep"):  # fmt: skip
+            try:
+                compact.send("p1", ["/notes", "/compact"])
+            except host.ReachError:
+                sent.append("stopped")
+        return sent
+
+    def test_nothing_is_added_to_what_you_typed_meanwhile(self):
+        self.assertEqual(self.send(["❯ ", "❯ "]), [("p1", "/notes"), ("p1", "/compact")])
+        self.assertEqual(self.send(["❯ wait"]), ["stopped"])
+        self.assertEqual(self.send(["❯ ", "❯ wait"]), [("p1", "/notes"), "stopped"])
+
+
 class DelegateTest(unittest.TestCase):
     def test_branch_names(self):
         now = time.struct_time((2026, 1, 9, 8, 5, 0, 0, 9, 0))
@@ -294,6 +409,31 @@ class ChooseTest(unittest.TestCase):
         self.assertEqual(self.choose(["j", "tab"], tab=True), {"key": "1", "label": "", "note": "", "tab": True})
         self.assertNotIn("tab", self.choose(["j", "enter"], tab=True))
         self.assertIsNone(self.choose(["tab", "cancel"]))
+
+    def mark(self, typed):
+        screen = mock.Mock()
+        screen.key.side_effect = [(k, "") if len(k) > 1 else ("text", k) for k in typed]
+        items = [
+            {"key": "1", "label": "a", "note": "", "marked": True}, {"key": "2", "label": "b", "note": "", "locked": True},
+            {"key": "3", "label": "c", "note": ""},
+        ]  # fmt: skip
+        result = terminal.mark(screen, "Pick", items)
+        return result and "".join(item["label"] for item in result), screen.draw.call_args.args[0]
+
+    def test_marks(self):
+        for typed, expected in (
+            (["enter"], "a"),
+            (["3", "enter"], "ac"),
+            (["k", " ", "enter"], "ac"),
+            (["1", "3", "k", "2", " ", "enter"], "c"),
+            (["　", "enter", "3", "enter"], "c"),  # nothing marked: Enter waits. The space is a full-width one
+            (["3", "cancel"], None),
+        ):
+            with self.subTest(typed):
+                self.assertEqual(self.mark(typed)[0], expected)
+        shown = [text.rstrip() for text, _ in self.mark(["3", "enter"])[1]]
+        self.assertEqual(shown, ["Pick · 2 marked", "", " [1] ✓ a", " [2]   b", " [3] ✓ c"])
+        self.assertEqual(self.mark([" ", "cancel"])[1][0][0], "Pick · none marked")
 
     def test_lines_above_the_field_leave_room_for_it(self):
         screen = mock.Mock()

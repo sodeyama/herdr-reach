@@ -3,6 +3,7 @@
 
   say        see what this session and every other one is doing, go there or answer from here
   delegate   hand a request to a new agent in a worktree of its own
+  compact    compact the Claude Code sessions whose context is nearly full
   open       open a link or file that is on screen
 """
 
@@ -15,11 +16,12 @@ import re
 import subprocess
 import sys
 
+import compact
 from delegate import delegate, start
 from host import ReachError, folder_of, get_snapshot, here, notify, read_config, request
 import links
 import status
-from terminal import BOLD, DIM, MOVES, YELLOW, Terminal, choose, clean, edit, fit
+from terminal import BOLD, DIM, MOVES, YELLOW, Terminal, choose, clean, edit, fit, mark
 
 AGENT_KEYS = "123456789asdfghlzxvbnmpqwertyuio"  # without j and k, which move the selection
 LINK_KEYS = "asdfghlqwertyuiopzxcvbnm123456789"
@@ -78,7 +80,8 @@ def agent_items(snapshot, details, now):
             rank = (1, about["since"].timestamp())
         items.append(
             {"key": key, "label": " · ".join(filter(None, (workspace, title))), "note": note, "detail": detail,
-             "more": more(about), "rank": rank, "blocked": state == "blocked", "pane": pane, "about": about}
+             "more": more(about), "rank": rank, "blocked": state == "blocked", "pane": pane, "about": about,
+             "agent": agent}
         )  # fmt: skip
     return sorted(items, key=lambda item: item["rank"])
 
@@ -100,11 +103,15 @@ def context(about):
     return ["".join(c for c in line if c.isprintable()) for line in lines[:-1]]
 
 
-def say(terminal):
+def list_agents():
     snapshot = get_snapshot()
     with ThreadPoolExecutor(8) as pool:
         details = list(pool.map(describe, snapshot["agents"]))
-    agents, current = agent_items(snapshot, details, datetime.now(timezone.utc)), here()
+    return agent_items(snapshot, details, datetime.now(timezone.utc))
+
+
+def say(terminal):
+    agents, current = list_agents(), here()
     items = [item for item in agents if item["pane"] != current]
     above = [line for item in agents if item["pane"] == current for line in own_lines(item)]
     if not agents:
@@ -127,6 +134,55 @@ def say(terminal):
             continue
         return notify(f"Sent to {fit(item['label'], 40)}", fit(clean(text), 60))
     return None
+
+
+# --- compact ---------------------------------------------------------------
+
+
+def compact_item(item, screen, size, settings, current):
+    """The same item for the list of sessions to compact, with the commands that one needs."""
+    typed, percent = compact.look(screen)
+    state, session = item["agent"]["agent_status"], (item["agent"].get("agent_session") or {}).get("value")
+    locked = "open question" if item["blocked"] else "no input field" if typed is None else "unsent text" if typed else ""
+    full = f"{percent}%" if percent is not None else f"{size // 1000}k tokens" if size else "?"
+    where = "this session" if item["pane"] == current else ""
+    saved = state != "working" and compact.is_saved(settings["saved"], session, item["about"]["replied"])
+    return {
+        **item, "note": " · ".join(filter(None, (where, locked or state, full))), "locked": bool(locked),
+        "marked": not locked and percent is not None and percent >= settings["threshold"],
+        "commands": [command for command in ("" if saved else settings["before"], settings["command"]) if command],
+        "rank": (-1 if percent is None else percent, size or 0),
+    }  # fmt: skip
+
+
+def compact_sessions(terminal):
+    settings, current = compact.read_settings(), here()
+    items = [item for item in list_agents() if item["agent"].get("agent") == "claude"]
+    if not items:
+        return notify("Nothing to compact", "There is no Claude Code session in this Herdr session")
+
+    def look(item):
+        session = (item["agent"].get("agent_session") or {}).get("value")
+        return compact_item(item, compact.read_screen(item["pane"]), status.context_size(session), settings, current)
+
+    def tell(item):
+        try:
+            compact.send(item["pane"], item["commands"])
+        except (ReachError, OSError) as error:
+            return f"{fit(item['label'], 30)}: {clean(str(error))}"
+        return None
+
+    with ThreadPoolExecutor(8) as pool:
+        items = sorted(pool.map(look, items), key=lambda item: item["rank"], reverse=True)
+        marked = mark(terminal, "Compact", items, "enter compact the marked ones · space or key mark · esc cancel")
+        if not marked:
+            return None
+        terminal.draw([("Sending…", BOLD)])
+        failed = list(filter(None, pool.map(tell, marked)))
+    if failed:
+        return notify(f"{len(failed)} of {len(marked)} not compacted", " · ".join(failed))
+    names = ", ".join(fit(item["label"], 30) for item in marked)
+    return notify(f"Compacting {len(marked)} session{'s' * (len(marked) > 1)}", names)
 
 
 # --- open ------------------------------------------------------------------
@@ -204,7 +260,7 @@ def launch(command, folder):
 
 
 def main(arguments):
-    commands = {"say": say, "delegate": delegate, "open": open_link}
+    commands = {"say": say, "delegate": delegate, "compact": compact_sessions, "open": open_link}
     if len(arguments) == 2 and arguments[0] == "start":  # what delegate runs in the background
         start(json.loads(arguments[1]))
         return 0
