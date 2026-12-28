@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 338 76" width="338" height="76" role="img" aria-label="reach" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="28" font-weight="700" text-anchor="middle">
+  <defs>
+    <g id="key">
+      <rect y="4" width="58" height="58" rx="9" fill="currentColor" opacity=".45"/>
+      <rect width="58" height="58" rx="9" fill="#172d34" stroke="currentColor" stroke-width="1.5"/>
+    </g>
+  </defs>
+  <g transform="translate(6,6)" color="#73daca"><use href="#key"/><text x="29" y="39" fill="currentColor">r</text></g>
+  <g transform="translate(72,6)" color="#73daca"><use href="#key"/><text x="29" y="39" fill="currentColor">e</text></g>
+  <g transform="translate(138,6)" color="#73daca"><use href="#key"/><text x="29" y="39" fill="currentColor">a</text></g>
+  <g transform="translate(204,6)" color="#73daca"><use href="#key"/><text x="29" y="39" fill="currentColor">c</text></g>
+  <g transform="translate(270,6)" color="#bb9af7"><use href="#key"/><text x="29" y="39" fill="currentColor">h</text></g>
+</svg>

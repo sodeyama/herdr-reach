@@ -1,15 +1,32 @@
-# reach
+<div align="center">
 
 **English** | [日本語](README.ja.md)
 
-Reach everything else in [Herdr](https://herdr.dev) from the pane you are in.
+<img src="assets/logo.svg" alt="reach" width="338">
 
-- **See what every agent is doing.** Yours on top, then those with a question for you. Go there, or answer from where you are.
-- **Hand a request to a new agent.** Pick which one, type the request. It starts in a Git worktree of its own.
-- **Compact the sessions that are nearly full.** All at once, instead of typing `/compact` in each.
-- **Open a link or file that is on screen.** Every one gets a key. No mouse.
+**Reply to another agent without leaving your [Herdr](https://herdr.dev) pane.**
 
-It pairs well with [homerow](https://github.com/sodeyama/herdr-homerow): when homerow is installed, reach shows the same key for each agent. Only `j` and `k` differ, because they move the selection.
+![Herdr 0.9.5+](https://img.shields.io/badge/Herdr-0.9.5%2B-bb9af7)
+![macOS and Linux](https://img.shields.io/badge/macOS%20%7C%20Linux-7aa2f7)
+![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-9ece6a)
+[![MIT](https://img.shields.io/badge/license-MIT-e0af68)](LICENSE)
+
+<img src="assets/demo/demo.gif" alt="Open the agent list with Ctrl+B then comma, select with j and k, reply with Tab, then use Ctrl+B and period to pick a file or URL" width="860">
+
+<sub>Recorded in Herdr with Reach, mock agents, sample conversations and a test file opener.</sub>
+
+</div>
+
+You're checking the test results in `storefront` when the agent in `orders` asks whether to add a timeout test. Press `Ctrl+B`, then `,`. Find the question with `j` and `k`, press `Tab` to write a reply and `Enter` to send it. Your test results stay on screen.
+
+| Keys in the demo | Action |
+|---|---|
+| `Ctrl+B` then `,` | Find waiting agents. Press `Enter` to go there or `Tab` to reply. |
+| `Ctrl+B` then `.` | Pick a visible URL or file and open it. |
+| `Ctrl+B` then `0` | [Start a new agent](#new-agent), optionally in its own Git worktree. |
+| `Ctrl+B` then `m` | [Select Claude Code sessions to compact together](#compact). |
+
+The example below binds these four keys. If you changed your Herdr prefix, use it in place of `Ctrl+B`.
 
 ## Install
 
@@ -20,7 +37,7 @@ git clone https://github.com/sodeyama/herdr-reach
 herdr plugin link herdr-reach
 ```
 
-Then choose four keys in Herdr's `config.toml` and run `herdr server reload-config`:
+Add the following bindings to Herdr's `config.toml` and run `herdr server reload-config`. Press `Ctrl+B`, then `,` to check the agent list.
 
 ```toml
 [[keys.command]]
@@ -50,69 +67,52 @@ description = "open a link or file"
 
 ## Use
 
-In every list, press the key in brackets, or move with `j` and `k` or the arrows and press Enter. The arrows also work while an input method for Japanese, Chinese or Korean is on. Esc closes the popup.
+Move through lists with `j` and `k` or the arrow keys. The arrows also work with an input method active. Press `Esc` to close the popup.
 
 In text fields, `ctrl+j` starts a new line, and pasted text never sends itself.
 
-### Agents
+### Agents and replies
 
-```text
-This session · shop · Speed up the search · working
-Asked:  The search takes three seconds. Find out why.
-Latest: The index is missing. Measuring how much it helps.
-─────────────────────────────────────────────────────────────────────────────
-Agents · 1 waiting for you
-enter go there · tab answer from here · esc close
- [4] api · Rotate the signing keys                                 waiting 2d
-     Shall I merge #48 now, or wait for the release?
- [1] web · Fix the login page                                         working
-     Two of the five tests still fail. Looking at the redirect.
- [2] docs                                                                idle
-     Rewriting the install guide. The next step is the Linux part.
-```
+The top of the popup shows your current session's request and latest reply when available. Agents with an open dialog come first, followed by agents whose last reply ends in a question, longest wait first.
 
-On top is the session you are in: what you asked last, its recap and where it stands.
+- Select with `j` or `k`. Press `Enter` or the key in brackets to focus that agent.
+- Press `Tab` to read the last reply and write back. If the agent has an open approval or question dialog, `Tab` takes you there instead.
 
-Herdr shows an agent as `idle` whether it is finished or asked you something at the end of its turn. reach tells the two apart and puts the questions on top, the longest wait first.
+**Conversation logs**
 
-Below the list you see the same about the selected agent. Pick an agent to go there. To answer without leaving your pane, select it and press Tab: you see the end of its last reply and write back.
-
-An agent in an approval or question dialog is marked too. Herdr doesn't type into those, so Tab takes you there as well.
-
-**Where this comes from.** reach reads the end of the conversation logs that Claude Code and Codex keep on your machine. It sends nothing anywhere and asks no model. The recap is the one Claude Code writes itself. A question is a sentence with a question mark in the last paragraph, so a request without one is not noticed. Other agents are listed without a summary.
-
-### New agent
-
-1. Pick the agent. `0` switches to another repository that is open in Herdr.
-2. Type the request.
-3. Check the name of the branch and press Enter. Clear the name to work in the folder itself, without a worktree.
-
-The worktree starts from the newest commit of the default branch on `origin`. You stay where you are, and a notification tells you when the agent is at work, or when it asks something first, such as whether to trust the folder. If anything goes wrong, the notification says where your request is saved. Requests are kept for a week.
-
-### Compact
-
-```text
-Compact · 2 marked
-enter compact the marked ones · space or key mark · esc cancel
- [4] ✓ api · Rotate the signing keys                              idle · 91%
-     Shall I merge #48 now, or wait for the release?
- [1] ✓ web · Fix the login page                                working · 74%
-     Two of the five tests still fail. Looking at the redirect.
- [2]   docs                                                unsent text · 66%
-     Rewriting the install guide. The next step is the Linux part.
-```
-
-Your Claude Code sessions, the fullest on top. Those at 60% or more are marked. Change the marks if you like and press Enter: each marked session gets `/compact`, and you stay where you are. One that is working finishes its turn first.
-
-reach leaves a session alone when you have typed something there without sending it, or when it is in an approval or question dialog.
-
-The percentage comes from your [status line](https://code.claude.com/docs/en/statusline), if it shows one after `ctx` or `context`, like `ctx:84%`. Without it you see the number of tokens instead, and nothing is marked at first.
+Reach reads the tail of local Claude Code and Codex logs when Herdr provides a session ID. Building the list uses no external API or model. The popup can display parts of conversations during screen sharing. Requests without a question mark can be missed.
 
 ### Links and files
 
-The list covers what the pane shows right now, starting from the bottom. Files are offered only when they exist. Relative paths start at the pane's current folder. A link that seems to continue on the next line is offered twice: whole, marked `joined lines`, and as it stands on its line.
+Press `Ctrl+B`, then `.` to list URLs and existing files from the bottom of the visible pane up. In the demo, `j` selects the URL, `k` returns to `report.md` and `Enter` passes it to the configured opener. Relative paths start in the pane's working directory. For a URL that might wrap, Reach also offers a combined version labeled `joined lines`.
 
-Files that would run when opened, such as programs and `.command` or `.app` files, are shown in their folder instead.
+Unless you configure an extension-specific command, Reach shows the location of extensionless executables and certain file types such as `.command` and `.app` in their folder.
+
+### Pair with homerow
+
+With [homerow](https://github.com/sodeyama/herdr-homerow), Reach reuses the sidebar keys except for `j` and `k`, which move the selection. If homerow uses `m`, choose a free key for Reach or remove `m` from the homerow `agents` setting and rerun setup.
+
+For SSH connections, use the [multi-machine client and companion plugin](https://github.com/sodeyama/herdr-homerow/blob/main/client/README.md#リモートで使えるショートカット). With a remote pane selected, `Ctrl+B` followed by `.` opens URLs locally and previews files read-only on the remote machine. Press `Tab` in the URL list to see files.
+
+### New agent
+
+<img src="assets/demo/tasks.gif" alt="Choose Codex with Ctrl+B then 0 and review the proposed branch. Open Compact with Ctrl+B then m and change the selection with Space." width="860">
+
+The demo stops at the proposed branch name and the compact selection. Both actions are canceled with `Esc`.
+
+1. Press `Ctrl+B`, then `0` to choose an agent. Press `0` in the list to pick another repository open in Herdr.
+2. Write the request and press `Enter`. Outside a Git repository, this starts work in that folder.
+3. In a repository, review the proposed branch name and press `Enter` to start. Clear the name to work in the same checkout.
+
+For a worktree, Reach attempts to fetch `origin`, then looks for its default branch, `origin/main` or `origin/master`, in that order. It falls back to the current commit if none is available.
+
+Requests are stored as plain text under `requests` in the plugin state directory and passed as the last argument to the agent command. Keep secrets out of requests. Files older than seven days are removed the next time you launch a task.
+
+### Compact
+
+Press `Ctrl+B`, then `m` to see Claude Code sessions sorted by context usage. Eligible sessions at 60% or above are marked by default. Toggle marks with `Space` or the key in brackets. Press `Enter` to send `/compact` to the selected sessions. Reach skips open dialogs, unsent drafts and panes with no detectable input field.
+
+Reach looks for a percentage after `ctx` or `context` in the status line, such as `ctx:84%`. When the percentage is missing, Reach shows the token count if available and leaves the session unmarked.
 
 ## Configure
 
@@ -128,12 +128,12 @@ Without settings, reach offers those of `claude`, `codex`, `gemini` and `opencod
 path = "~/src/{repo}-{branch}"
 
 [[delegate.agents]]
-name = "claude (work)"
-command = "CLAUDE_CONFIG_DIR=~/.claude-work claude"
+name = "Claude Code"
+command = "claude"
 
 [[delegate.agents]]
-name = "codex (fast)"
-command = "codex --model gpt-6.2-sol"
+name = "Codex"
+command = "codex"
 ```
 
 They get the keys `1`, `2`, `3` and so on, in this order. The command is typed into a new shell with the request as its last argument, so your aliases and shell functions work too.
@@ -150,7 +150,7 @@ before = ""           # a command to send first
 saved = ""            # the file that command writes
 ```
 
-`before` is for a command of your own that writes down where the work stands, so that it survives compacting. Claude Code runs it to the end before it compacts. With `saved`, reach skips it when the session wrote that file at the end of its work. `{session}` stands for the session id:
+`before` is for a command of your own that writes down where the work stands, so that it survives compacting. Reach waits one second and checks that the input field is empty before sending the compact command. It does not verify completion of the first command. With `saved`, reach skips it when the session wrote that file at the end of its work. `{session}` stands for the session id:
 
 ```toml
 [compact]
@@ -178,6 +178,8 @@ tests/run.sh   # unit tests, then a real Herdr in a throwaway sandbox
 ```
 
 The tests never touch your Herdr config, sessions or conversation logs. Set `HERDR_BIN` to test against another Herdr binary.
+
+See [Recording the demos](assets/demo/README.md) to reproduce both GIFs.
 
 ## License
 
